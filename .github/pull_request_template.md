@@ -38,18 +38,21 @@
 
 ### Lockstep files (check if you touched any)
 
-- [ ] **New IPC channel** → updated all 3: `electron/ipc.ts`, `electron/preload.ts`, `src/electron.d.ts`
-- [ ] **New store field** → updated both `MaoStoreSchema` and `MAO_STORE_DEFAULTS` in `core/store.ts`
-- [ ] **New pipeline stage** → updated `AGENT_STAGES` in `core/ai/types.ts`, `buildPromptForStage`, `applyGithubAction` in `core/workflow-engine.ts` + the stage name in `stages` in `src/i18n/messages/common.ts` (every language) + `ALL_STAGES` in `GlobalSettings.tsx` + tests
-- [ ] **New UI language** → added to `UI_LANGUAGES` in `core/ui-language.ts` + every catalog in `src/i18n/messages/` + `MESSAGES`/`LANGUAGE_NAMES` in `src/i18n/index.ts`
+- [ ] **New IPC channel** → updated all 3: `electron/ipc.ts`, `electron/preload.ts`, `src/electron.d.ts` + the fake bridge in `src/test/electron-api-stub.ts`
+- [ ] **New store field** → updated both `MaoStoreSchema` and `MAO_STORE_DEFAULTS` in `core/store.ts`; a shape `config.json` can violate also needs a `STORED_SHAPE_RULES` entry + table test
+- [ ] **New pipeline stage** → updated `AGENT_STAGES` in `core/ai/types.ts`, `STAGE_ROLE` in `core/agent-selection.ts`, `buildPromptForStage` + `applyGithubAction` in `core/workflow-engine.ts`, the stage's name in `stages` in `src/i18n/messages/common.ts` (every language), `ALL_STAGES` in `src/components/GlobalSettings.tsx`, and `core/workflow-engine.test.ts`
+- [ ] **New UI language** → added to `UI_LANGUAGES` in `core/ui-language.ts`, every catalog in `src/i18n/messages/`, and `MESSAGES` + `LANGUAGE_NAMES` in `src/i18n/index.ts`
+- [ ] **Repository registration** → stayed a thin delegation to `updateRepos`; the add-vs-update rule lives only in `core/repo-registry.ts`
+- [ ] **Repository capability policy** → verified the shared `core/repo-capabilities.ts` policy through both `GithubService` and `core/swarm/platform.ts`
 - [ ] **Build output rename** → audited `electron/main.ts`, `vite.config.ts`, `package.json`
+- [ ] **Closed a documented gap or moved a rule** → moved or deleted the matching entry in `AGENTS.md` or `.agents/skills/mao-development/` in the same commit
 
 ### UI changes (if applicable)
 
 - [ ] Design tokens use CSS variables from `src/index.css`, no hardcoded hex
 - [ ] Semantic classes (`.btn`, `.card`, `.tag`) used where appropriate
 - [ ] No `rounded-*` (project uses `--radius-md: 0px`)
-- [ ] New user-visible text added to the component's catalog in `src/i18n/messages/` for every language (no literal text in TSX — `src/i18n/no-hardcoded-text.test.ts`)
+- [ ] New user-visible text is in the component's catalog under `src/i18n/messages/`, in every language — no TSX literal (`src/i18n/no-hardcoded-text.test.ts`); dates use `messages.dateLocales`
 - [ ] Renderer **behaviour** change → covered by a test under `src/**/*.test.tsx`, mounted against `createElectronApiStub()` (`tsc --noEmit` and a green `vite build` prove nothing about what the UI does)
 
 ## Screenshots / recordings

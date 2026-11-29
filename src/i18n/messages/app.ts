@@ -5,7 +5,9 @@ const en = {
   welcomeTitle: 'Welcome to MAO',
   welcomeHint: 'Add a repository from the sidebar to see its issues and pull requests here.',
   /** The project view's tabs, keyed like App's `ProjectTab`. */
-  tabs: { board: 'Board', queue: 'Queue', settings: 'Settings' },
+  tabs: { board: 'Board', queue: 'Queue', graph: 'Graph', settings: 'Settings' },
+  /** Takes down the refused-appearance banner above every view but Global settings, which has its own. */
+  dismiss: 'Dismiss',
   /** Asked before restarting into an update while workflow stages are still in flight. */
   confirmRestartWithRunningTasks: (count: number) =>
     `${count} workflow task(s) are still running. Restart anyway?`,
@@ -63,7 +65,8 @@ const en = {
 const ko: typeof en = {
   welcomeTitle: 'MAO에 오신 것을 환영합니다',
   welcomeHint: '사이드바에서 저장소를 추가하면 그 저장소의 이슈와 풀 리퀘스트가 여기에 표시됩니다.',
-  tabs: { board: '보드', queue: '큐', settings: '설정' },
+  tabs: { board: '보드', queue: '큐', graph: '그래프', settings: '설정' },
+  dismiss: '닫기',
   confirmRestartWithRunningTasks: (count) =>
     `워크플로 작업 ${count}개가 아직 실행 중입니다. 그래도 재시작하시겠습니까?`,
   confirmRestartAfterError: (reason) => `${reason}. 그래도 재시작하시겠습니까?`,

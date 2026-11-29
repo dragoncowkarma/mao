@@ -6,8 +6,10 @@ import App from '../App'
 import { createElectronApiStub } from '../test/electron-api-stub'
 import { KOREAN_CATALOG_LATIN, latinWords } from '../test/korean-latin'
 import { LANGUAGE_NAMES, MESSAGES } from '.'
-import { PROVIDER_OPTIONS } from '../../core/ai/provider-options'
+import { PROVIDER_OPTIONS, type ModelCatalogView } from '../../core/ai/provider-options'
 import type { AiProviderConfig } from '../../core/ai/types'
+import type { CommitGraphData } from '../../core/commit-graph'
+import { DESIGN_PRESETS } from '../../core/design-system'
 import type { GithubTask, GithubTaskDetail } from '../../core/github-service'
 import type { QueuedTask, RepoRef } from '../../core/workflow-engine'
 
@@ -74,6 +76,33 @@ const queue: QueuedTask[] = [
   { id: 't5', title: 'Potoroo task', repo, stage: 'issue', status: 'pending', autoAdvance: true, github: {}, history: [] },
 ]
 
+/** Two branches, a merge, and a parent outside the window, so every note the graph can show is up. */
+const graph: CommitGraphData = {
+  defaultBranch: 'main',
+  branches: [
+    { name: 'main', sha: 'aaaa000' },
+    { name: 'quoll-branch', sha: 'bbbb000' },
+  ],
+  commits: [
+    { sha: 'cccc000', parents: ['dddd000'], message: 'Pademelon commit', author: 'zorkmid', date: new Date(now - 3_600_000).toISOString(), url: 'https://github.com/zork/grue/commit/cccc000' },
+    { sha: 'bbbb000', parents: ['cccc000'], message: 'Quoll commit', author: 'zorkmid', date: new Date(now - 1_800_000).toISOString(), url: 'https://github.com/zork/grue/commit/bbbb000' },
+    { sha: 'aaaa000', parents: ['cccc000', 'bbbb000'], message: 'Echidna merge', author: 'grueling', date: new Date(now).toISOString(), url: 'https://github.com/zork/grue/commit/aaaa000' },
+  ],
+  omittedBranches: 2,
+  branchListComplete: false,
+  historyTruncated: true,
+  truncatedCommits: [{ sha: 'cccc000', missingParents: ['dddd000'] }],
+}
+
+/** A refreshed list for one provider, so the catalog's "refreshed at" wording and its date are swept too. */
+const modelCatalog: ModelCatalogView = {
+  providers: {
+    codex: { updatedAt: new Date(now).toISOString(), source: 'codex-debug-models', models: [{ id: 'gpt-4o', efforts: ['medium'] }] },
+  },
+  attempts: { codex: { at: new Date(now).toISOString(), outcome: 'updated' } },
+  ttlMs: 86_400_000,
+}
+
 const detail = (number: number): GithubTaskDetail => ({
   ...(tasks.find((task) => task.number === number) ?? githubTask(number, 'Bandicoot idea')),
   body: 'Frotz body text',
@@ -97,6 +126,8 @@ const DATA = [
   ...providers.map((provider) => provider.providerKindId ?? ''),
   'a1b2c3d',
   'f6e5d4c',
+  ...graph.branches.map((branch) => branch.name),
+  ...graph.commits.flatMap((commit) => [commit.message, commit.author, commit.sha]),
 ]
 
 const ALLOWED = new Set<string>([
@@ -106,6 +137,8 @@ const ALLOWED = new Set<string>([
   ...KOREAN_CATALOG_LATIN,
   // Each language names itself.
   ...Object.values(LANGUAGE_NAMES).flatMap(latinWords),
+  // A design preset's name is a name, shown as core spells it; its badge and summary are translated.
+  ...DESIGN_PRESETS.flatMap((preset) => latinWords(preset.name)),
   // Model and effort names come from core's catalog and are shown as they are.
   ...Object.values(PROVIDER_OPTIONS).flatMap((options) =>
     [...options.models, ...options.efforts].flatMap((option) => latinWords(`${option.value} ${option.label}`)),
@@ -142,6 +175,8 @@ describe('the Korean UI', () => {
       runningTaskCount: 1,
     })
     stub.api.github.fetchTaskDetail = vi.fn(async (_owner: string, _repo: string, number: number) => detail(number)) as never
+    stub.fetchCommitGraph.mockResolvedValue(graph)
+    stub.getModelCatalog.mockResolvedValue(modelCatalog)
     const user = userEvent.setup()
     render(
       <StrictMode>
@@ -176,6 +211,12 @@ describe('the Korean UI', () => {
       name: ko.workflowQueue.showPromptOutput,
     })[0])
     sweep('queue')
+
+    // The graph, with its branch-cap and cut-off-history notes up.
+    await user.click(screen.getByRole('button', { name: ko.app.tabs.graph }))
+    await screen.findByRole('list', { name: ko.commitGraph.listLabel(`${repo.owner}/${repo.repo}`) })
+    await screen.findByText(ko.commitGraph.truncated)
+    sweep('graph')
 
     await user.click(screen.getByRole('button', { name: ko.app.tabs.settings }))
     await screen.findByRole('heading', { name: ko.projectSettings.heading })

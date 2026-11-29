@@ -28,6 +28,14 @@ afterEach(() => {
   // leaked tree keeps firing them into the next test's bridge. The repo runs vitest without `globals`,
   // so Testing Library never finds an ambient `afterEach` to register its own auto-cleanup on.
   cleanup()
+  document.documentElement.removeAttribute('data-design')
+  document.documentElement.removeAttribute('data-theme')
+  document.documentElement.removeAttribute('lang')
+  window.localStorage.removeItem('mao:design')
+  window.localStorage.removeItem('mao:theme')
+  // App writes the confirmed language here on every mount; a Korean one left behind would paint the next
+  // test's first frame in Korean.
+  window.localStorage.removeItem('mao:language')
   // Then drop the bridge, so anything that outlived cleanup fails with the accessor's message instead
   // of quietly recording calls against a stub the next test is asserting on.
   setElectronApi(null)

@@ -66,8 +66,9 @@ const en = {
     lateFieldOnly: (source: string) =>
       `MAO cannot read the stored workflow queue in ${source}. This session is not halted — it is ` +
       'still holding the queue it loaded at startup, and its next queue write will rewrite the file ' +
-      'from that. Restarting before that happens will refuse to start unattended work until the value ' +
-      'is replaced.',
+      'from that, unless the file now also holds readable tasks this session never loaded or wrote ' +
+      "(another MAO host's), which it will not delete. Restarting before that happens will refuse to " +
+      'start unattended work until the value is replaced.',
     saving: 'Saving…',
     saveSessionQueue: 'Save this session’s queue now',
     recoverReadableTasks: 'Recover readable tasks',
@@ -121,6 +122,21 @@ const en = {
     title: 'Workflow queue',
     dismiss: 'Dismiss',
   },
+  /**
+   * A confirmed "Reset stored list" that wrote nothing. A reset that did write proves itself — the report
+   * and the rows go — whereas "nothing was written" is invisible without a sentence.
+   */
+  resetResult: {
+    title: 'Stored repository list',
+    dismiss: 'Dismiss',
+    alreadyReadable:
+      'Nothing was written: the stored repository list reads normally again, so resetting it would ' +
+      'have discarded a repair someone else just made. The repositories it holds are shown now.',
+    partlyUsable:
+      'Nothing was written: some entries in the stored list turned out to name repositories, and ' +
+      'replacing the whole list would have deleted them. They are shown now; the entries that cannot ' +
+      'name a repository are still in the file.',
+  },
   storedProblems: {
     title: 'Stored settings could not be read',
     /** Writes an empty `githubRepos` and nothing else, so it is offered only under that field's report. */
@@ -164,8 +180,10 @@ const ko: typeof en = {
       '있습니다. 파일을 고친 다음 MAO를 재시작하십시오.',
     lateFieldOnly: (source) =>
       `MAO가 ${source}에 저장된 워크플로 큐를 읽을 수 없습니다. 이 세션은 중단되지 않았습니다. ` +
-      '시작할 때 불러온 큐를 여전히 가지고 있으며, 다음 큐 쓰기 때 그 큐로 파일을 다시 씁니다. 그 ' +
-      '전에 재시작하면 값이 교체될 때까지 무인 작업 시작이 거부됩니다.',
+      '시작할 때 불러온 큐를 여전히 가지고 있으며, 다음 큐 쓰기 때 그 큐로 파일을 다시 씁니다. 다만 ' +
+      '이 세션이 불러오거나 쓴 적이 없는 읽을 수 있는 작업(다른 MAO 호스트의 작업)이 지금 파일에 함께 ' +
+      '있다면, 그 작업은 지우지 않습니다. 그 전에 재시작하면 값이 교체될 때까지 무인 작업 시작이 ' +
+      '거부됩니다.',
     saving: '저장 중…',
     saveSessionQueue: '이 세션의 큐를 지금 저장',
     recoverReadableTasks: '읽을 수 있는 작업 복구',
@@ -206,6 +224,17 @@ const ko: typeof en = {
   queueResult: {
     title: '워크플로 큐',
     dismiss: '닫기',
+  },
+  resetResult: {
+    title: '저장된 저장소 목록',
+    dismiss: '닫기',
+    alreadyReadable:
+      '아무것도 쓰지 않았습니다. 저장된 저장소 목록을 다시 정상적으로 읽을 수 있으므로, 초기화하면 ' +
+      '다른 누군가가 방금 고친 내용을 버리게 됩니다. 지금 그 목록의 저장소를 표시합니다.',
+    partlyUsable:
+      '아무것도 쓰지 않았습니다. 저장된 목록의 일부 항목이 저장소를 가리키고 있어, 목록 전체를 ' +
+      '바꾸면 그 항목들이 삭제됩니다. 지금 그 항목들을 표시합니다. 저장소를 가리킬 수 없는 항목은 ' +
+      '파일에 그대로 남아 있습니다.',
   },
   storedProblems: {
     title: '저장된 설정을 읽지 못했습니다',

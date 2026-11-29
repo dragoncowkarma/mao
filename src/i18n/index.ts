@@ -1,6 +1,7 @@
 import { resolveUiLanguage, tagLanguage, type UiLanguage } from '../../core/ui-language'
 import { agentRunControls } from './messages/agent-run-controls'
 import { app } from './messages/app'
+import { commitGraph } from './messages/commit-graph'
 import { common } from './messages/common'
 import { globalSettings } from './messages/global-settings'
 import { kanbanBoard } from './messages/kanban-board'
@@ -41,6 +42,7 @@ function catalog(locale: UiLanguage) {
     globalSettings: globalSettings[locale],
     kanbanBoard: kanbanBoard[locale],
     workflowQueue: workflowQueue[locale],
+    commitGraph: commitGraph[locale],
     taskDetailModal: taskDetailModal[locale],
     agentRunControls: agentRunControls[locale],
     projectSettings: projectSettings[locale],

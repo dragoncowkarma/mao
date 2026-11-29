@@ -17,8 +17,8 @@ interface WorkflowQueueProps {
 }
 
 function statusTagClass(task: QueuedTask): string {
-  if (task.status === 'error') return 'tag-accent'
-  if (task.status === 'done') return 'tag-neutral'
+  if (task.status === 'error') return 'tag-danger'
+  if (task.status === 'done') return 'tag-success'
   if (task.status === 'paused') return 'tag-warn'
   return 'tag-outline'
 }
@@ -55,9 +55,9 @@ function AgentBadge({
   return (
     <span className="tag tag-neutral inline-flex items-center gap-1">
       {name}
-      {kind && <span className="opacity-60">· {kind}</span>}
-      {model && <span className="opacity-60">· {model}</span>}
-      {effort && <span className="opacity-60">· {messages.common.effortLevel(effort)}</span>}
+      {kind && <span className="agent-badge-meta">· {kind}</span>}
+      {model && <span className="agent-badge-meta">· {model}</span>}
+      {effort && <span className="agent-badge-meta">· {messages.common.effortLevel(effort)}</span>}
     </span>
   )
 }
@@ -148,7 +148,7 @@ function TaskCard({
       )}
 
       {task.status === 'running' && task.active && (
-        <div className="card gap-1 p-2">
+        <div className="card card-subtle gap-1 p-2">
           <div className="flex items-center gap-2">
             <span className="live-dot" />
             <AgentBadge
@@ -162,7 +162,7 @@ function TaskCard({
           </div>
           <details>
             <summary className="cursor-pointer text-xs text-muted">{messages.common.prompt}</summary>
-            <pre className="mt-1 max-h-64 overflow-y-auto whitespace-pre-wrap text-xs">{task.active.prompt}</pre>
+            <pre className="code-block mt-1 max-h-64 overflow-y-auto whitespace-pre-wrap text-xs">{task.active.prompt}</pre>
           </details>
         </div>
       )}
@@ -193,13 +193,13 @@ function TaskCard({
                 <div className="flex flex-col gap-2 pl-1">
                   <div>
                     <p className="text-muted text-[10px] uppercase tracking-wide">{messages.common.prompt}</p>
-                    <pre className="max-h-64 overflow-y-auto whitespace-pre-wrap text-xs">{step.prompt}</pre>
+                    <pre className="code-block max-h-64 overflow-y-auto whitespace-pre-wrap text-xs">{step.prompt}</pre>
                   </div>
                   <div>
                     <p className="text-muted text-[10px] uppercase tracking-wide">
                       {messages.workflowQueue.output}
                     </p>
-                    <pre className="max-h-64 overflow-y-auto whitespace-pre-wrap text-xs">{step.output}</pre>
+                    <pre className="code-block max-h-64 overflow-y-auto whitespace-pre-wrap text-xs">{step.output}</pre>
                   </div>
                 </div>
               )}
@@ -240,7 +240,7 @@ function TaskCard({
 
       {task.error && (
         <div className="mt-1 flex flex-col gap-1.5">
-          <p className="text-xs" style={{ color: 'var(--color-accent-700)' }}>
+          <p className="text-danger text-xs">
             {task.error}
           </p>
           <AgentRunControls
@@ -409,7 +409,7 @@ export default function WorkflowQueue({ messages, repo }: WorkflowQueueProps) {
       </div>
 
       {error && (
-        <p className="mt-2 text-xs" style={{ color: 'var(--color-accent-700)' }}>
+        <p className="text-danger mt-2 text-xs">
           {error}
         </p>
       )}

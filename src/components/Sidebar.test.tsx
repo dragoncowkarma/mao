@@ -1,10 +1,16 @@
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
-import Sidebar from './Sidebar'
-import { describeUnloadableStore, describeUnusableTaskQueue, type StoredValueProblem } from '../../core/store'
-import type { QueueRecoveryState } from '../../core/workflow-engine'
+import Sidebar, { type RepoListResetOutcome } from './Sidebar'
+import {
+  describeUnloadableStore,
+  describeUnusableRepoList,
+  describeUnusableTaskQueue,
+  type StoredValueProblem,
+} from '../../core/store'
+import type { QueueRecoveryState, RepoRef } from '../../core/workflow-engine'
 import type { RepoWorkflowCapability } from '../../core/repo-capabilities'
+import { storedValueProblem } from '../test/store-problem'
 import { LANGUAGE_NAMES, MESSAGES } from '../i18n'
 
 /**
@@ -13,8 +19,8 @@ import { LANGUAGE_NAMES, MESSAGES } from '../i18n'
  * The queue-recovery rules are prop-level — "offer recovery only while the file still holds the
  * unreadable value" is a decision about two inputs, not about a round trip — and App's own poll runs on a
  * 30s interval, so asserting them through a mounted App would mean either faking timers (which deadlocks
- * with user-event, per SKILL.md) or clicking something to force a re-read. Rendering the component
- * directly states the rule precisely.
+ * with user-event, per ipc-and-renderer-testing.md) or clicking something to force a re-read. Rendering
+ * the component directly states the rule precisely.
  */
 /**
  * The **real** report, from core's own describer rather than a one-line stand-in.
@@ -24,11 +30,33 @@ import { LANGUAGE_NAMES, MESSAGES } from '../i18n'
  * found after a clean start, so rendering it there contradicted the card's own next sentence. Importing
  * the describer means the test keeps checking the words that actually ship.
  */
-const UNUSABLE_QUEUE: StoredValueProblem = {
-  field: 'workflowTasks',
-  source: '/data/config.json',
-  message: describeUnusableTaskQueue({ 'task-1': {} }, '/data/config.json')!,
-}
+const UNUSABLE_QUEUE = storedValueProblem(
+  'workflowTasks',
+  'value',
+  describeUnusableTaskQueue({ 'task-1': {} }, '/data/config.json')!,
+)
+
+const WIDGETS: RepoRef = { owner: 'acme', repo: 'widgets' }
+
+/**
+ * A stored repository list with nothing usable in it, and one with some usable entries — the pair the
+ * reset has to tell apart (issue #72).
+ *
+ * Built from core's own describer, like `UNUSABLE_QUEUE` above and for the same reason, but nothing here
+ * asserts on the wording: which words ship is `core/store.test.ts`'s business, and what this file states
+ * is a decision about two props.
+ */
+const NOTHING_USABLE_REPO_LIST = storedValueProblem(
+  'githubRepos',
+  'every-entry',
+  describeUnusableRepoList([null], '/data/config.json')!,
+)
+
+const PARTLY_USABLE_REPO_LIST = storedValueProblem(
+  'githubRepos',
+  'some-entries',
+  describeUnusableRepoList([WIDGETS, null], '/data/config.json')!,
+)
 
 const HALTED: QueueRecoveryState = {
   required: true,
@@ -57,7 +85,7 @@ function renderSidebar(overrides: Partial<Parameters<typeof Sidebar>[0]> = {}) {
     onSelect: vi.fn(),
     onAddRepo: vi.fn(async () => []),
     storeProblems: [] as StoredValueProblem[],
-    onResetRepoList: vi.fn(async () => {}),
+    onResetRepoList: vi.fn(async (): Promise<RepoListResetOutcome> => 'replaced'),
     queueRecovery: {
       required: false,
       reason: undefined,
@@ -73,11 +101,17 @@ function renderSidebar(overrides: Partial<Parameters<typeof Sidebar>[0]> = {}) {
     messages: MESSAGES.en,
     language: 'system' as const,
     onLanguageChange: vi.fn(),
-    languageError: '',
     ...overrides,
   }
-  render(<Sidebar {...props} />)
-  return { onRecoverQueue, onResaveQueue, onClearPersistenceBroken, user: userEvent.setup() }
+  const { rerender } = render(<Sidebar {...props} />)
+  return {
+    onRecoverQueue,
+    onResaveQueue,
+    onClearPersistenceBroken,
+    onResetRepoList: props.onResetRepoList,
+    user: userEvent.setup(),
+    rerender: (next: Partial<Parameters<typeof Sidebar>[0]> = {}) => rerender(<Sidebar {...props} {...next} />),
+  }
 }
 
 describe('Sidebar queue recovery', () => {
@@ -127,11 +161,11 @@ describe('Sidebar queue recovery', () => {
   })
 
   it('still shows another field report alongside the queue card', () => {
-    const providers: StoredValueProblem = {
-      field: 'aiProviders',
-      source: '/data/config.json',
-      message: '[store] "aiProviders" in /data/config.json is an object.',
-    }
+    const providers = storedValueProblem(
+      'aiProviders',
+      'value',
+      '[store] "aiProviders" in /data/config.json is an object.',
+    )
     renderSidebar({
       queueRecovery: HALTED,
       queueStoredStillUnreadable: true,
@@ -141,6 +175,85 @@ describe('Sidebar queue recovery', () => {
     expect(screen.getByText('Workflow automation is halted')).toBeInTheDocument()
     expect(screen.getByText('Stored settings could not be read')).toBeInTheDocument()
     expect(screen.getByText(providers.message)).toBeInTheDocument()
+  })
+
+  it('withholds the repo-list reset when some of the stored list is still usable', () => {
+    // Issue #72's destructive edge. The button writes an *empty* list, which is lossless only while the
+    // store holds nothing a caller could have used. With some entries usable the rows below are real:
+    // the operator can select one, reach the Settings tab and remove it one at a time — so a one-click
+    // "reset" there deletes repositories they can see working, to fix entries they were only being told
+    // about.
+    renderSidebar({ repos: [WIDGETS], storeProblems: [PARTLY_USABLE_REPO_LIST] })
+
+    expect(screen.getByText('Stored settings could not be read')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Reset stored list' })).toBeNull()
+  })
+
+  it('still offers it when nothing in the stored list is usable', () => {
+    // The control for the test above, and it is only that: today's gate would pass this either way. It
+    // is here because without it a gate that hid the button in *both* states would look correct.
+    renderSidebar({ repos: [], storeProblems: [NOTHING_USABLE_REPO_LIST] })
+
+    expect(screen.getByRole('button', { name: 'Reset stored list' })).toBeInTheDocument()
+  })
+
+  it('still shows a partly usable list report, even with no action to offer', () => {
+    // The plausible wrong fix for the test above — filtering a report nothing can act on out of the card
+    // — would restore the silence issue #72 is actually about. The entries are one list write from being
+    // deleted, and this paragraph is the only warning the operator gets.
+    renderSidebar({ repos: [WIDGETS], storeProblems: [PARTLY_USABLE_REPO_LIST] })
+
+    expect(screen.getByText(PARTLY_USABLE_REPO_LIST.message)).toBeInTheDocument()
+  })
+
+  it('says a confirmed reset wrote nothing, and keeps saying it after the card goes', async () => {
+    // store-and-recovery.md: an action's result must outlive the condition it reports on.
+    // `already-readable` means the file is genuinely repaired, so the refresh that follows empties the
+    // problem list and unmounts the card — and a sentence rendered inside it would vanish with the thing
+    // it was explaining, leaving a confirmed destructive click that looked like it had done nothing at all.
+    const onResetRepoList = vi.fn(async (): Promise<RepoListResetOutcome> => 'already-readable')
+    const { user, rerender } = renderSidebar({
+      storeProblems: [NOTHING_USABLE_REPO_LIST],
+      onResetRepoList,
+    })
+
+    await user.click(screen.getByRole('button', { name: 'Reset stored list' }))
+    await user.click(screen.getByRole('button', { name: 'Confirm reset' }))
+
+    expect(onResetRepoList).toHaveBeenCalledTimes(1)
+    expect(await screen.findByText(/Nothing was written/)).toBeInTheDocument()
+
+    rerender({ storeProblems: [] })
+
+    expect(screen.getByText(/Nothing was written/)).toBeInTheDocument()
+    expect(screen.queryByText('Stored settings could not be read')).toBeNull()
+  })
+
+  it('says which no-write case it was, because they ask different things of the operator', async () => {
+    const onResetRepoList = vi.fn(async (): Promise<RepoListResetOutcome> => 'partly-usable')
+    const { user } = renderSidebar({
+      repos: [WIDGETS],
+      storeProblems: [NOTHING_USABLE_REPO_LIST],
+      onResetRepoList,
+    })
+
+    await user.click(screen.getByRole('button', { name: 'Reset stored list' }))
+    await user.click(screen.getByRole('button', { name: 'Confirm reset' }))
+
+    // Named specifically: this one says entries turned out to name repositories and a whole-list
+    // write would have deleted them, which "the list reads normally again" would not have told them.
+    expect(await screen.findByText(/would have deleted them/)).toBeInTheDocument()
+  })
+
+  it('says nothing at all when the reset did write', async () => {
+    // The replacement proves itself: the report goes, the rows go, the empty state appears. A notice
+    // there would be noise, and the two cases have to stay distinguishable.
+    const { user } = renderSidebar({ storeProblems: [NOTHING_USABLE_REPO_LIST] })
+
+    await user.click(screen.getByRole('button', { name: 'Reset stored list' }))
+    await user.click(screen.getByRole('button', { name: 'Confirm reset' }))
+
+    expect(screen.queryByText(/Nothing was written/)).toBeNull()
   })
 
   it('offers the repo-list reset only for a githubRepos report, never for the queue', () => {
@@ -169,6 +282,8 @@ describe('Sidebar queue recovery', () => {
 
     expect(screen.getByText('The stored workflow queue is unreadable')).toBeInTheDocument()
     expect(screen.getByText(/This session is not halted/)).toBeInTheDocument()
+    // The rewrite is conditional (issue #73): it never deletes readable tasks another host wrote.
+    expect(screen.getByText(/which it will not delete/)).toBeInTheDocument()
     expect(screen.getByText(/\/data\/config.json/)).toBeInTheDocument()
     // And it must not claim a halt, an empty queue, or refused writes — none of which is true here. The
     // store's report asserts all three, so it must NOT be rendered verbatim in this state.
@@ -232,12 +347,17 @@ describe('Sidebar queue recovery', () => {
    * promise — "its next queue write will rewrite the file from that" — into a falsehood, and left a Save
    * button that `resaveStoredQueue` can only answer `'restart-required'` for. Core marks the whole-file case
    * so the UI can tell them apart without parsing the report.
+   *
+   * It names no `defect`, because no value was observed to have one — and `nothingUsable: false`, which
+   * is what core answers for a state that established nothing: the sidebar must not offer to replace a
+   * whole value it cannot read.
    */
   const UNLOADABLE_FILE: StoredValueProblem = {
     field: 'workflowTasks',
     source: '/data/config.json',
     message: describeUnloadableStore('/data/config.json', 'unparseable'),
     wholeFile: true,
+    nothingUsable: false,
   }
 
   it('does not promise a rewrite the write gate refuses', () => {
@@ -378,6 +498,14 @@ describe('Sidebar queue recovery', () => {
     expect(screen.queryByText('Workflow automation is halted')).toBeNull()
     expect(screen.queryByRole('button', { name: 'Recover readable tasks' })).toBeNull()
   })
+
+  it('uses sidebar-footer rather than hardcoded border-t-2 on the Global settings footer', () => {
+    renderSidebar()
+
+    const footer = screen.getByRole('button', { name: 'Global settings' }).parentElement
+    expect(footer).toHaveClass('sidebar-section', 'sidebar-footer')
+    expect(footer).not.toHaveClass('border-t-2')
+  })
 })
 
 describe('Sidebar language menu', () => {
@@ -414,26 +542,26 @@ describe('Sidebar language menu', () => {
     expect(onLanguageChange).toHaveBeenLastCalledWith('en')
   })
 
-  it('says a change was not saved, without the IPC plumbing around the reason', () => {
-    renderSidebar({
-      languageError:
-        "Error invoking remote method 'ui:setLanguage': Error: [store] Refusing to write \"language\" to " +
-        '/data/config.json, because the file could not be read.',
+  it('re-words a reset that wrote nothing when the language changes while it is showing', async () => {
+    // The notice outlives the card it came from, so it is the one sentence most likely to still be on
+    // screen when the operator switches language — kept as the outcome, it follows the switch.
+    const onResetRepoList = vi.fn(async (): Promise<RepoListResetOutcome> => 'partly-usable')
+    const { user, rerender } = renderSidebar({
+      repos: [WIDGETS],
+      storeProblems: [NOTHING_USABLE_REPO_LIST],
+      onResetRepoList,
     })
 
-    expect(
-      screen.getByText(
-        MESSAGES.en.language.saveFailed(
-          '[store] Refusing to write "language" to /data/config.json, because the file could not be read.',
-        ),
-      ),
-    ).toBeInTheDocument()
-  })
+    await user.click(screen.getByRole('button', { name: MESSAGES.en.sidebar.storedProblems.resetList }))
+    await user.click(screen.getByRole('button', { name: MESSAGES.en.sidebar.storedProblems.confirmReset }))
+    expect(await screen.findByText(MESSAGES.en.sidebar.resetResult.partlyUsable)).toBeInTheDocument()
 
-  it('says nothing about saving when the last change was saved', () => {
-    renderSidebar()
+    rerender({ storeProblems: [], messages: MESSAGES.ko, language: 'ko' })
 
-    expect(screen.queryByText(/could not be saved/)).toBeNull()
+    expect(screen.getByText(MESSAGES.ko.sidebar.resetResult.partlyUsable)).toBeInTheDocument()
+    expect(screen.queryByText(MESSAGES.en.sidebar.resetResult.partlyUsable)).toBeNull()
+    await user.click(screen.getByRole('button', { name: MESSAGES.ko.sidebar.resetResult.dismiss }))
+    expect(screen.queryByText(MESSAGES.ko.sidebar.resetResult.partlyUsable)).toBeNull()
   })
 
   it('re-words the unverified-access caveat when the language changes while it is showing', async () => {
@@ -453,7 +581,7 @@ describe('Sidebar language menu', () => {
       onSelect: vi.fn(),
       onAddRepo: vi.fn(async () => [unverified]),
       storeProblems: [] as StoredValueProblem[],
-      onResetRepoList: vi.fn(async () => {}),
+      onResetRepoList: vi.fn(async (): Promise<RepoListResetOutcome> => 'replaced'),
       queueRecovery: { required: false, reason: undefined, restartRequired: false, persistenceBroken: false },
       queueStoredStillUnreadable: false,
       onRecoverQueue: vi.fn(async () => {}),
@@ -463,7 +591,6 @@ describe('Sidebar language menu', () => {
       onViewChange: vi.fn(),
       language: 'en' as const,
       onLanguageChange: vi.fn(),
-      languageError: '',
     }
     const user = userEvent.setup()
     const { rerender } = render(<Sidebar {...props} messages={MESSAGES.en} />)

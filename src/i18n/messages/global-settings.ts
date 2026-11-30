@@ -115,8 +115,8 @@ const en = {
   active: 'Active',
   /**
    * Each preset's badge and summary. English is core's own text (`DESIGN_PRESETS`), pinned equal by
-   * `src/i18n/catalog.test.ts`, so a preset reworded in core fails until every language follows. The
-   * preset's name is a name and is not here: it shows as core spells it.
+   * `src/components/GlobalSettings.test.tsx`, so a preset reworded in core fails until every language
+   * follows. The preset's name is a name and is not here: it shows as core spells it.
    */
   designPresets: {
     classic: { badge: 'Default', summary: 'Warm stone surfaces with vermilion accents and bold geometric headings.' },

@@ -169,8 +169,9 @@ So a green run does not replace an authorized `npm run dev` smoke test:
   `<html lang>` follows it, and the first paint reads the `mao:language` cache (`src/appearance-cache.ts`,
   `primeDocumentAppearance()`): a per-window convenience, never the source of truth.
 - A language save follows theme and design: optimistic and generation-guarded; a refused save re-reads
-  the stored value and reverts to it, then reports in the sidebar (`role="alert"`, dismissable) and in
-  Global settings' `appearanceError`. The mount read is ignored once the operator has picked.
+  the stored value and reverts to it, then reports through `appearanceError`: Global settings' own alert,
+  or the banner above every other view (`role="alert"`, dismissable). One alert per view, never a second
+  one in the sidebar. The mount read is ignored once the operator has picked.
 - `LANGUAGE_NAMES` are endonyms carrying their own `lang`, never translated: an operator who picks a
   language they cannot read must be able to read the way back.
 - Dates: `toLocaleString(messages.dateLocales)` or `Intl.DateTimeFormat([...messages.dateLocales], …)`,

@@ -189,10 +189,12 @@ So a green run does not replace an authorized `npm run dev` smoke test:
 Proofs, and what stays a review item:
 
 - `src/i18n/no-hardcoded-text.test.ts` (AST) fails on letter-bearing JSX text, display attributes
-  (`placeholder`, `title`, `aria-label`, …), literals rendered through `{…}`, option `label`s,
-  `new Error`/`confirm` text, and a catalog read thrown inside a plain `Error` (use `WordedError`). Only
-  intrinsic elements exempt non-display attributes, SVG geometry and paint included; a component exempts
-  only `key`.
+  (`placeholder`, `title`, `aria-label`, …), literals rendered through `{…}` (inside a template's `${…}`
+  too), option `label`s, `new Error`/`confirm` text, and a catalog read thrown inside a plain `Error`
+  (use `WordedError`). Only intrinsic elements exempt non-display attributes, SVG geometry and paint
+  included; a component exempts only `key`. `value` is exempt except on an `<input>` whose `type` can be
+  `button`, `submit` or `reset`, where it is the label; a `type` with no literal (`type={kind}`) stays a
+  review item.
 - `src/i18n/catalog.test.ts` fails on English left in a non-English value, calling every message
   function with several argument shapes so each conditional branch is read. A Latin word kept on purpose
   (a product name, an identifier) goes in `src/test/korean-latin.ts` with its reason.

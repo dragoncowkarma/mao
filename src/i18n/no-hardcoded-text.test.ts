@@ -18,10 +18,12 @@ import { describe, expect, it } from 'vitest'
  * - a letter-bearing string on any JSX attribute that is not a known non-display attribute — fail
  *   closed, so a new display prop (`actionLabel="Run"`) counts without anyone having to list it. The
  *   non-display list is about DOM attributes, so it applies to intrinsic elements only: a component's
- *   `name` or `value` prop is whatever that component makes of it, and only `key` is exempt there;
+ *   `name` or `value` prop is whatever that component makes of it, and only `key` is exempt there. On
+ *   an `<input>` that can be a button, `value` is the label it shows, so it counts there;
  * - a letter-bearing literal a `{…}` expression renders, through `c ? 'a' : 'b'`, `a || 'b'`,
- *   `a ?? 'b'`, `x && 'b'`, `'a' + b` or a template — but not a literal that is only compared
- *   (`status === 'running'`) or passed to a call (`githubState('closed')`);
+ *   `a ?? 'b'`, `x && 'b'`, `'a' + b` or a template, inside its `${…}` as well as around them — but
+ *   not a literal that is only compared (`status === 'running'`) or passed to a call
+ *   (`githubState('closed')`);
  * - the message of `new Error(…)` and the text of `confirm(…)`/`alert(…)`, written as literals — and a
  *   plain `Error` built from the catalog (`new Error(messages.…)`), which freezes the wording in the
  *   language of the moment; text MAO words itself is thrown as a `WordedError`;
@@ -43,8 +45,8 @@ const SRC = HERE ? join(HERE, '..') : join(process.cwd(), 'src')
 /**
  * Attributes whose string values never reach the screen. Everything else is treated as display text,
  * which is the safe direction: a false positive here costs one entry with a reason, a false negative
- * costs an untranslated label nobody notices. `value` is listed because every use in `src/` is an
- * `<option>`/`<select>`/`<input>` value — revisit it before writing `<input type="button" value=…>`.
+ * costs an untranslated label nobody notices. `value` is a form value on `<option>`, `<select>` and
+ * most `<input>`s, but a button-type `<input>` shows it as its label: `isButtonInput` tells them apart.
  */
 const NON_DISPLAY_ATTRIBUTES = new Set([
   'className',
@@ -105,8 +107,40 @@ const ARIA_TEXT_ATTRIBUTES = new Set([
   'aria-valuetext',
 ])
 
-function isDisplayAttribute(name: string, intrinsic: boolean): boolean {
-  if (!intrinsic) return name !== 'key'
+/** The `<input>` types that show their `value` as the button's label. */
+const BUTTON_INPUT_TYPES = new Set(['button', 'submit', 'reset'])
+
+/** Every string literal in a node, rendered or not: `type={busy ? 'button' : 'submit'}` holds two. */
+function literalsIn(node: ts.Node): string[] {
+  if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return [node.text]
+  const found: string[] = []
+  // A callback that returns a value stops forEachChild early, so this one returns nothing.
+  ts.forEachChild(node, (child) => {
+    found.push(...literalsIn(child))
+  })
+  return found
+}
+
+/**
+ * Whether an attribute sits on an `<input>` that can be a button, whose `value` is then the label on
+ * screen. HTML reads `type` in any case, and a `type` written as an expression counts when any literal
+ * in it is a button type: fail closed, as above. A `type` with no literal (`type={kind}`, or one spread
+ * in) cannot be read here and stays a review item.
+ */
+function isButtonInput(attribute: ts.JsxAttribute): boolean {
+  const element = attribute.parent.parent
+  if (!ts.isIdentifier(element.tagName) || element.tagName.text !== 'input') return false
+  const type = element.attributes.properties.find(
+    (property): property is ts.JsxAttribute =>
+      ts.isJsxAttribute(property) && ts.isIdentifier(property.name) && property.name.text === 'type',
+  )
+  const words = type?.initializer ? literalsIn(type.initializer) : []
+  return words.some((word) => BUTTON_INPUT_TYPES.has(word.toLowerCase()))
+}
+
+function isDisplayAttribute(attribute: ts.JsxAttribute, name: string): boolean {
+  if (!isIntrinsic(attribute)) return name !== 'key'
+  if (name === 'value' && isButtonInput(attribute)) return true
   if (NON_DISPLAY_ATTRIBUTES.has(name) || name.startsWith('data-')) return false
   if (name.startsWith('aria-')) return ARIA_TEXT_ATTRIBUTES.has(name)
   return true
@@ -134,7 +168,13 @@ function hasLetter(text: string): boolean {
 /** The literal text parts a value-producing expression can put on screen. */
 function renderedLiterals(node: ts.Expression): string[] {
   if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return [node.text]
-  if (ts.isTemplateExpression(node)) return [node.head.text, ...node.templateSpans.map((span) => span.literal.text)]
+  if (ts.isTemplateExpression(node)) {
+    // A `${…}` renders what it holds, so a literal inside one is as visible as the text around it.
+    return [
+      node.head.text,
+      ...node.templateSpans.flatMap((span) => [...renderedLiterals(span.expression), span.literal.text]),
+    ]
+  }
   if (
     ts.isParenthesizedExpression(node) ||
     ts.isAsExpression(node) ||
@@ -184,7 +224,7 @@ function findHardcodedText(fileName: string, source: string): string[] {
     } else if (ts.isJsxAttribute(node)) {
       const name = node.name.getText(file)
       const value = node.initializer
-      if (value && isDisplayAttribute(name, isIntrinsic(node))) {
+      if (value && isDisplayAttribute(node, name)) {
         if (ts.isStringLiteral(value)) report(node, [value.text])
         else if (ts.isJsxExpression(value) && value.expression) report(node, renderedLiterals(value.expression))
       }
@@ -232,6 +272,9 @@ describe('findHardcodedText', () => {
     ['a nullish fallback child', "<p>{reason ?? 'Unknown'}</p>"],
     ['a conditional child', "<p>{show && 'Visible'}</p>"],
     ['a template child', '<p>{`${count} active`}</p>'],
+    ['a literal interpolated into a template', '<p>{`${"Settings saved"}`}</p>'],
+    ['a ternary interpolated into a template', "<p>{`${count} — ${open ? 'Open' : 'Closed'}`}</p>"],
+    ['a fallback interpolated into a template', "<p>{`${count}: ${reason ?? 'unknown'}`}</p>"],
     ['a concatenated child', "<p>{'Remove ' + name}</p>"],
     ['an Error message', "throw new Error('Nothing was written')"],
     ['a template Error message', 'throw new Error(`${count} task(s) failed`)'],
@@ -242,6 +285,12 @@ describe('findHardcodedText', () => {
     ['a value prop on a component', '<Meter value="Almost done" />'],
     ['an SVG title, which is text', '<svg><title>Commit graph</title></svg>'],
     ['a fill prop on a component', '<Swatch fill="Warm stone" />'],
+    ['a submit input value, which is its label', '<input type="submit" value="Save settings" />'],
+    ['a button input value', '<input type="button" value="Run next stage" />'],
+    ['a reset input value', '<input type="reset" value="Clear" />'],
+    ['a button input type in capitals', '<input type="Submit" value="Save" />'],
+    ['a value under a conditional button type', "<input type={ok ? 'submit' : 'text'} value=\"Save\" />"],
+    ['a button input value as an expression', "<input type=\"submit\" value={busy ? 'Saving…' : 'Save'} />"],
     ['catalog text frozen into a plain Error', 'throw new Error(messages.app.queueOutcome.restartRequired)'],
     ['catalog text built into a plain Error', 'throw new Error(messages.app.reason(code))'],
   ])('flags %s', (_name, snippet) => {
@@ -266,6 +315,11 @@ describe('findHardcodedText', () => {
     ['an Error carrying text that arrived worded', 'throw new Error(outcome.reason)'],
     ['a key on a component', '<Item key="a" />'],
     ['a DOM name and value', '<input name="owner" value="x" />'],
+    ['a text input value', '<input type="text" value="x" />'],
+    ['a button element value, not its label', '<button type="submit" value="save">{label}</button>'],
+    ['variables in a template', '<p>{`${repo.owner}/${repo.repo}`}</p>'],
+    ['a catalog call in a template', "<p>{`${n} ${messages.common.githubState('closed')}`}</p>"],
+    ['a comparison inside a template', "<p>{`${status === 'running' ? n : m}`}</p>"],
     ['a label read from the catalog', 'const options = [{ value: x, label: messages.globalSettings.light }]'],
   ])('passes %s', (_name, snippet) => {
     expect(flagged(snippet)).toEqual([])

@@ -7,6 +7,7 @@ import type { RepoWorkflowCapability } from '../core/repo-capabilities'
 import type { QueueRecoveryOutcome, QueueRecoveryState, QueuedTask, RepoRef, RunOverride } from '../core/workflow-engine'
 import type { AutoTriggerStatus } from '../core/auto-trigger'
 import type { DesignId, StoredValueProblem, ThemePreference } from '../core/store'
+import type { LanguagePreference } from '../core/ui-language'
 import type { SelfUpdateCheck } from '../core/self-update'
 
 export interface AppUpdateCheck extends SelfUpdateCheck {
@@ -79,6 +80,12 @@ declare global {
         setTheme: (theme: ThemePreference) => Promise<void>
         getDesign: () => Promise<DesignId>
         setDesign: (design: DesignId) => Promise<void>
+        /**
+         * The stored preference, normalised by the store: a value no picker can show arrives as 'system'.
+         * The renderer still resolves it with `resolveUiLanguage()`, which never trusts it blindly.
+         */
+        getLanguage: () => Promise<LanguagePreference>
+        setLanguage: (language: LanguagePreference) => Promise<void>
       }
     }
   }

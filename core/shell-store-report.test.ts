@@ -66,26 +66,33 @@ describe('cli repository-list writes report what they healed', () => {
   })
 })
 
-describe('cli set-design reports healed invalid stored design values', () => {
+/**
+ * The scalar setters, each sliced to its own command. To the next `.command(` rather than to a named
+ * neighbour: `set-language` landing between `set-design` and `show` once put both bodies in one slice, so
+ * either command's heal report satisfied the other's assertion and `set-language` was never checked.
+ */
+describe.each([
+  ['set-design <design>', 'design'],
+  ['set-language <language>', 'language'],
+] as const)('cli %s reports a healed invalid stored value', (command, field) => {
   const source = withoutComments(fs.readFileSync(path.join(REPO_ROOT, 'cli', 'index.ts'), 'utf-8'))
-  const start = source.indexOf(".command('set-design <design>')")
-  const end = source.indexOf(".command('show')", start)
-  const setDesignAction = source.slice(start, end)
+  const start = source.indexOf(`.command('${command}')`)
+  const end = source.indexOf('.command(', start + 1)
+  const action = source.slice(start, end)
 
-  it('reads prior design problems before writing and conditionally logs describeHealedStoredValue after', () => {
+  it('reads its own prior problem, writes, then logs describeHealedStoredValue if one was healed', () => {
     expect(start).toBeGreaterThan(-1)
     expect(end).toBeGreaterThan(start)
+    expect(action.match(/\.command\(/g)).toHaveLength(1)
 
-    const problemsIndex = setDesignAction.indexOf('store.problems()')
-    const designFieldIndex = setDesignAction.indexOf("'design'", problemsIndex)
-    const setIndex = setDesignAction.indexOf("store.set('design',")
+    const problemsIndex = action.indexOf('store.problems()')
+    const fieldIndex = action.indexOf(`'${field}'`, problemsIndex)
+    const setIndex = action.indexOf(`store.set('${field}',`)
 
     expect(problemsIndex).toBeGreaterThan(-1)
-    expect(designFieldIndex).toBeGreaterThan(problemsIndex)
-    expect(setIndex).toBeGreaterThan(designFieldIndex)
-    expect(setDesignAction.slice(setIndex)).toMatch(
-      /if\s*\([^)]+\)\s*(?:\{[^}]*)?log\(\s*describeHealedStoredValue\(/,
-    )
+    expect(fieldIndex).toBeGreaterThan(problemsIndex)
+    expect(setIndex).toBeGreaterThan(fieldIndex)
+    expect(action.slice(setIndex)).toMatch(/if\s*\([^)]+\)\s*(?:\{[^}]*)?log\(\s*describeHealedStoredValue\(/)
   })
 })
 

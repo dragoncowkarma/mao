@@ -6,6 +6,11 @@ import { createElectronApiStub } from '../test/electron-api-stub'
 import type { AiProviderConfig } from '../../core/ai/types'
 import type { ModelCatalogView } from '../../core/ai/provider-options'
 import type { ModelCatalogRefreshReport } from '../../core/model-catalog'
+import { DESIGN_PRESETS } from '../../core/design-system'
+import { LANGUAGE_NAMES, MESSAGES } from '../i18n'
+
+/** The language props a render shares when it is not about language: English, following the OS. */
+const ENGLISH = { messages: MESSAGES.en, language: 'system' as const, onLanguageChange: () => {} }
 
 /** What `MaoApp.saveProviders` resolves with once the write lands. Cast past the stub's throw-only type. */
 const echoSave = (async (providers: AiProviderConfig[]) => providers) as never
@@ -19,7 +24,7 @@ describe('GlobalSettings provider save', () => {
     stub.api.ai.save.mockRejectedValueOnce(new Error(refusal))
     const user = userEvent.setup()
 
-    render(<GlobalSettings theme="system" onThemeChange={() => {}} />)
+    render(<GlobalSettings {...ENGLISH} theme="system" onThemeChange={() => {}} />)
     // An edit, so there is a provider write for core to refuse — an unchanged list is not written at all.
     await user.type(await screen.findByDisplayValue('Claude'), ' Code')
 
@@ -46,7 +51,7 @@ describe('GlobalSettings provider save beside another process', () => {
     stub.api.ai.save.mockImplementation(echoSave)
     const user = userEvent.setup()
 
-    render(<GlobalSettings theme="system" onThemeChange={() => {}} />)
+    render(<GlobalSettings {...ENGLISH} theme="system" onThemeChange={() => {}} />)
     const name = await screen.findByDisplayValue('Claude')
 
     await user.type(name, ' Code')
@@ -74,7 +79,7 @@ describe('GlobalSettings provider save beside another process', () => {
       .mockImplementation(echoSave)
     const user = userEvent.setup()
 
-    render(<GlobalSettings theme="system" onThemeChange={() => {}} />)
+    render(<GlobalSettings {...ENGLISH} theme="system" onThemeChange={() => {}} />)
     const name = await screen.findByDisplayValue('Claude')
     await user.type(name, ' Code')
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
@@ -96,7 +101,7 @@ describe('GlobalSettings saves only what it can stand behind', () => {
     stub.api.github.setToken.mockResolvedValue(undefined as never)
     const user = userEvent.setup()
 
-    render(<GlobalSettings theme="system" onThemeChange={() => {}} />)
+    render(<GlobalSettings {...ENGLISH} theme="system" onThemeChange={() => {}} />)
     await screen.findByDisplayValue('Claude')
     await user.type(screen.getByPlaceholderText('ghp_...'), 'ghp_test')
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
@@ -113,7 +118,7 @@ describe('GlobalSettings saves only what it can stand behind', () => {
     stub.listProviders.mockRejectedValue(new Error('Unexpected token \'g\', "ghp_SENTINEL" is not valid JSON'))
     const user = userEvent.setup()
 
-    render(<GlobalSettings theme="system" onThemeChange={() => {}} />)
+    render(<GlobalSettings {...ENGLISH} theme="system" onThemeChange={() => {}} />)
     expect(await screen.findByText(/provider list could not be loaded/)).toBeInTheDocument()
     expect(screen.queryByText(/ghp_SENTINEL/)).toBeNull()
     expect(screen.queryByText('No AI providers registered yet.')).toBeNull()
@@ -140,7 +145,7 @@ describe('GlobalSettings saves only what it can stand behind', () => {
     }) as never)
     const user = userEvent.setup()
 
-    render(<GlobalSettings theme="system" onThemeChange={() => {}} />)
+    render(<GlobalSettings {...ENGLISH} theme="system" onThemeChange={() => {}} />)
     await user.type(await screen.findByDisplayValue('Claude'), ' Code')
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
 
@@ -159,7 +164,7 @@ describe('GlobalSettings saves only what it can stand behind', () => {
     stub.api.github.setToken.mockResolvedValue(undefined as never)
     const user = userEvent.setup()
 
-    render(<GlobalSettings theme="system" onThemeChange={() => {}} />)
+    render(<GlobalSettings {...ENGLISH} theme="system" onThemeChange={() => {}} />)
     await screen.findByText(/provider list could not be loaded/)
     await user.type(screen.getByPlaceholderText('ghp_...'), 'ghp_test')
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
@@ -176,7 +181,7 @@ describe('GlobalSettings saves only what it can stand behind', () => {
     stub.listProviders.mockResolvedValue([claude])
     const user = userEvent.setup()
 
-    render(<GlobalSettings theme="system" onThemeChange={() => {}} />)
+    render(<GlobalSettings {...ENGLISH} theme="system" onThemeChange={() => {}} />)
     await screen.findByDisplayValue('Claude')
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
 
@@ -190,7 +195,7 @@ describe('GlobalSettings saves only what it can stand behind', () => {
     stub.api.ai.save.mockImplementation(echoSave)
     const user = userEvent.setup()
 
-    render(<GlobalSettings theme="system" onThemeChange={() => {}} />)
+    render(<GlobalSettings {...ENGLISH} theme="system" onThemeChange={() => {}} />)
     await screen.findByText(/provider list could not be loaded/)
     await user.click(screen.getByRole('button', { name: '+ Add provider' }))
     await user.type(screen.getByPlaceholderText('Name'), 'New')
@@ -236,7 +241,7 @@ describe('GlobalSettings saves only what it can stand behind', () => {
       stub.api.github.setToken.mockResolvedValue(undefined as never)
       const user = userEvent.setup()
 
-      render(<GlobalSettings theme="system" onThemeChange={() => {}} />)
+      render(<GlobalSettings {...ENGLISH} theme="system" onThemeChange={() => {}} />)
       const retry = await screen.findByRole('button', { name: 'Retry loading providers' })
       await user.click(retry)
       await user.click(retry)
@@ -264,7 +269,7 @@ describe('GlobalSettings saves only what it can stand behind', () => {
     stub.api.github.setToken.mockRejectedValue(new Error('The GitHub token could not be written.'))
     const user = userEvent.setup()
 
-    render(<GlobalSettings theme="system" onThemeChange={() => {}} />)
+    render(<GlobalSettings {...ENGLISH} theme="system" onThemeChange={() => {}} />)
     await screen.findByText(/provider list could not be loaded/)
     await user.type(screen.getByPlaceholderText('ghp_...'), 'ghp_test')
     await user.click(screen.getByRole('button', { name: 'Save changes' }))
@@ -284,7 +289,13 @@ describe('GlobalSettings design system selector', () => {
     const user = userEvent.setup()
 
     const { rerender } = render(
-      <GlobalSettings theme="system" onThemeChange={() => {}} design="classic" onDesignChange={onDesignChange} />,
+      <GlobalSettings
+        {...ENGLISH}
+        theme="system"
+        onThemeChange={() => {}}
+        design="classic"
+        onDesignChange={onDesignChange}
+      />,
     )
 
     const group = screen.getByRole('group', { name: 'Design system' })
@@ -302,7 +313,13 @@ describe('GlobalSettings design system selector', () => {
     expect(onDesignChange).toHaveBeenLastCalledWith('crimson')
 
     rerender(
-      <GlobalSettings theme="system" onThemeChange={() => {}} design="crimson" onDesignChange={onDesignChange} />,
+      <GlobalSettings
+        {...ENGLISH}
+        theme="system"
+        onThemeChange={() => {}}
+        design="crimson"
+        onDesignChange={onDesignChange}
+      />,
     )
     expect(classicBtn).toHaveAttribute('aria-pressed', 'false')
     expect(crimsonBtn).toHaveAttribute('aria-pressed', 'true')
@@ -312,7 +329,13 @@ describe('GlobalSettings design system selector', () => {
     expect(onDesignChange).toHaveBeenLastCalledWith('console')
 
     rerender(
-      <GlobalSettings theme="system" onThemeChange={() => {}} design="console" onDesignChange={onDesignChange} />,
+      <GlobalSettings
+        {...ENGLISH}
+        theme="system"
+        onThemeChange={() => {}}
+        design="console"
+        onDesignChange={onDesignChange}
+      />,
     )
     expect(classicBtn).toHaveAttribute('aria-pressed', 'false')
     expect(crimsonBtn).toHaveAttribute('aria-pressed', 'false')
@@ -327,7 +350,7 @@ describe('GlobalSettings design system selector', () => {
     stub.listProviders.mockResolvedValue([{ id: 'claude', name: 'Claude', kind: 'cli', command: 'claude' }])
     const user = userEvent.setup()
 
-    const { rerender } = render(<GlobalSettings theme="system" onThemeChange={() => {}} design="classic" />)
+    const { rerender } = render(<GlobalSettings {...ENGLISH} theme="system" onThemeChange={() => {}} design="classic" />)
 
     const providerName = await screen.findByDisplayValue('Claude')
     await user.type(providerName, ' Code')
@@ -335,6 +358,7 @@ describe('GlobalSettings design system selector', () => {
 
     rerender(
       <GlobalSettings
+        {...ENGLISH}
         theme="system"
         onThemeChange={() => {}}
         design="classic"
@@ -356,6 +380,7 @@ describe('GlobalSettings design system selector', () => {
 
     render(
       <GlobalSettings
+        {...ENGLISH}
         theme="system"
         onThemeChange={() => {}}
         design="classic"
@@ -398,7 +423,7 @@ describe('GlobalSettings model catalog', () => {
     stub.listProviders.mockResolvedValue([codexCli])
     stub.getModelCatalog.mockResolvedValue(refreshed)
 
-    render(<GlobalSettings theme="system" onThemeChange={() => {}} />)
+    render(<GlobalSettings {...ENGLISH} theme="system" onThemeChange={() => {}} />)
 
     expect(await screen.findByRole('option', { name: 'gpt-7-nova' })).toBeInTheDocument()
     expect(screen.getByRole('option', { name: 'gpt-6.2-sol' })).toBeInTheDocument()
@@ -411,7 +436,7 @@ describe('GlobalSettings model catalog', () => {
     const stub = createElectronApiStub()
     stub.listProviders.mockResolvedValue([{ ...codexCli, providerKindId: 'claude', command: 'claude', model: 'claude-opus-5' }])
 
-    render(<GlobalSettings theme="system" onThemeChange={() => {}} />)
+    render(<GlobalSettings {...ENGLISH} theme="system" onThemeChange={() => {}} />)
 
     const retired = await screen.findByRole('option', { name: 'claude-opus-5 (not in catalog)' })
     expect((retired as HTMLOptionElement).selected).toBe(true)
@@ -430,7 +455,7 @@ describe('GlobalSettings model catalog', () => {
     })) as never)
     const user = userEvent.setup()
 
-    render(<GlobalSettings theme="system" onThemeChange={() => {}} />)
+    render(<GlobalSettings {...ENGLISH} theme="system" onThemeChange={() => {}} />)
     await screen.findByDisplayValue('Codex runner')
     expect(screen.queryByRole('option', { name: 'gpt-7-nova' })).toBeNull()
 
@@ -446,7 +471,7 @@ describe('GlobalSettings model catalog', () => {
     stub.api.ai.refreshModelCatalog.mockRejectedValue(new Error('spawn codex at /home/me with sk-ant-SECRET'))
     const user = userEvent.setup()
 
-    render(<GlobalSettings theme="system" onThemeChange={() => {}} />)
+    render(<GlobalSettings {...ENGLISH} theme="system" onThemeChange={() => {}} />)
     await user.click(await screen.findByRole('button', { name: 'Refresh model lists' }))
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not refresh the model lists.')
@@ -461,7 +486,7 @@ describe('GlobalSettings model catalog', () => {
     }])
     const user = userEvent.setup()
 
-    render(<GlobalSettings theme="system" onThemeChange={() => {}} />)
+    render(<GlobalSettings {...ENGLISH} theme="system" onThemeChange={() => {}} />)
     await user.click(await screen.findByRole('button', { name: /Model \/ Effort presets/ }))
 
     const kept = screen.getByRole('option', { name: 'ultra (not supported by this model)' })
@@ -473,7 +498,7 @@ describe('GlobalSettings model catalog', () => {
     const stub = createElectronApiStub()
     stub.getModelCatalog.mockResolvedValue(refreshed)
 
-    render(<GlobalSettings theme="system" onThemeChange={() => {}} />)
+    render(<GlobalSettings {...ENGLISH} theme="system" onThemeChange={() => {}} />)
 
     const codexModels = await screen.findByRole('list', { name: 'Codex models', hidden: true })
     expect(within(codexModels).getByText('gpt-7-nova')).toBeInTheDocument()
@@ -491,7 +516,7 @@ describe('GlobalSettings model catalog', () => {
     })) as never)
     const user = userEvent.setup()
 
-    render(<GlobalSettings theme="system" onThemeChange={() => {}} />)
+    render(<GlobalSettings {...ENGLISH} theme="system" onThemeChange={() => {}} />)
     await user.click(await screen.findByRole('button', { name: 'Refresh model lists' }))
 
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Model lists refreshed.'))
@@ -503,7 +528,7 @@ describe('GlobalSettings model catalog', () => {
     let answer!: (view: ModelCatalogView) => void
     stub.getModelCatalog.mockImplementation(() => new Promise((resolve) => { answer = resolve }))
 
-    render(<GlobalSettings theme="system" onThemeChange={() => {}} />)
+    render(<GlobalSettings {...ENGLISH} theme="system" onThemeChange={() => {}} />)
     await screen.findByRole('heading', { name: 'Model catalog' })
     expect(screen.queryByText(/refreshes them every|Automatic refresh is off/)).toBeNull()
 
@@ -518,7 +543,7 @@ describe('GlobalSettings model catalog', () => {
     stub.api.ai.refreshModelCatalog.mockImplementation((() => new Promise((resolve) => { finish = resolve })) as never)
     const user = userEvent.setup()
 
-    render(<GlobalSettings theme="system" onThemeChange={() => {}} />)
+    render(<GlobalSettings {...ENGLISH} theme="system" onThemeChange={() => {}} />)
     const status = screen.getByRole('status')
     await user.click(await screen.findByRole('button', { name: 'Refresh model lists' }))
 
@@ -532,7 +557,7 @@ describe('GlobalSettings model catalog', () => {
   it('names the daily cadence for the default period', async () => {
     const stub = createElectronApiStub()
     stub.getModelCatalog.mockResolvedValue(refreshed)
-    render(<GlobalSettings theme="system" onThemeChange={() => {}} />)
+    render(<GlobalSettings {...ENGLISH} theme="system" onThemeChange={() => {}} />)
     expect(await screen.findByText(/MAO also refreshes them every 24 h\./)).toBeInTheDocument()
   })
 
@@ -543,7 +568,7 @@ describe('GlobalSettings model catalog', () => {
     }])
     const user = userEvent.setup()
 
-    render(<GlobalSettings theme="system" onThemeChange={() => {}} />)
+    render(<GlobalSettings {...ENGLISH} theme="system" onThemeChange={() => {}} />)
     await user.click(await screen.findByRole('button', { name: /Model \/ Effort presets/ }))
 
     const [luna, sol] = screen.getAllByRole('combobox').filter((select) =>
@@ -565,7 +590,7 @@ describe('GlobalSettings Antigravity levels (PR #141 review)', () => {
       attempts: {}, ttlMs: 86_400_000,
     })
 
-    render(<GlobalSettings theme="system" onThemeChange={() => {}} />)
+    render(<GlobalSettings {...ENGLISH} theme="system" onThemeChange={() => {}} />)
 
     const saved = await screen.findByRole('option', { name: 'gemini-4-neon-xhigh (not in catalog)' })
     expect((saved as HTMLOptionElement).selected).toBe(true)
@@ -574,5 +599,134 @@ describe('GlobalSettings Antigravity levels (PR #141 review)', () => {
     expect(screen.queryByRole('option', { name: 'gemini-4-neon (low)' })).toBeNull()
     // A built-in stem the refresh did not list keeps its built-in levels.
     expect(screen.getByRole('option', { name: 'gemini-4-hydrogen (xhigh)' })).toBeInTheDocument()
+  })
+})
+
+describe('GlobalSettings language', () => {
+  it('offers each language as a toggle in its own labelled group and hands the choice up', async () => {
+    createElectronApiStub()
+    const onLanguageChange = vi.fn()
+    const user = userEvent.setup()
+
+    render(
+      <GlobalSettings
+        messages={MESSAGES.en}
+        theme="system"
+        onThemeChange={() => {}}
+        language="ko"
+        onLanguageChange={onLanguageChange}
+      />,
+    )
+    await screen.findByText('No AI providers registered yet.')
+
+    // Scoped by its group: Appearance has a "System" toggle too.
+    const group = screen.getByRole('group', { name: 'Language' })
+    expect(
+      within(group)
+        .getAllByRole('button')
+        .map((toggle) => [toggle.textContent, toggle.getAttribute('aria-pressed')]),
+    ).toEqual([
+      // jsdom reports en-US, so 'system' resolves to English here — and says so.
+      [MESSAGES.en.language.systemResolved(LANGUAGE_NAMES.en), 'false'],
+      [LANGUAGE_NAMES.en, 'false'],
+      [LANGUAGE_NAMES.ko, 'true'],
+    ])
+    // Appearance's "System" stays the only button of that name on the pane.
+    expect(screen.getAllByRole('button', { name: 'System' })).toHaveLength(1)
+    // Each language's name is marked with its own language, so a screen reader voices it correctly.
+    expect(within(group).getAllByRole('button').map((toggle) => toggle.getAttribute('lang'))).toEqual([
+      null,
+      'en',
+      'ko',
+    ])
+
+    await user.click(within(group).getByRole('button', { name: LANGUAGE_NAMES.en }))
+    expect(onLanguageChange).toHaveBeenCalledWith('en')
+  })
+
+  it('says which language "system" resolves to on this machine, not which one is on screen', async () => {
+    // Rendered in Korean on a machine jsdom reports as en-US, so the two candidates differ: the hint has
+    // to name English — what 'system' would show here — while every other word on the pane is Korean.
+    createElectronApiStub()
+    render(
+      <GlobalSettings
+        messages={MESSAGES.ko}
+        theme="system"
+        onThemeChange={() => {}}
+        language="ko"
+        onLanguageChange={() => {}}
+      />,
+    )
+    await screen.findByText(MESSAGES.ko.globalSettings.noProviders)
+
+    expect(screen.getByText(MESSAGES.ko.language.hint(LANGUAGE_NAMES.en))).toBeInTheDocument()
+    expect(screen.queryByText(MESSAGES.ko.language.hint(LANGUAGE_NAMES.ko))).toBeNull()
+  })
+})
+
+describe('GlobalSettings validation', () => {
+  it('re-words a validation error already on screen when the language changes', async () => {
+    createElectronApiStub()
+    const user = userEvent.setup()
+    const props = {
+      theme: 'system' as const,
+      onThemeChange: () => {},
+      language: 'en' as const,
+      onLanguageChange: () => {},
+    }
+    const { rerender } = render(<GlobalSettings {...props} messages={MESSAGES.en} />)
+    await screen.findByText(MESSAGES.en.globalSettings.noProviders)
+
+    // A new provider has no name and, being an API provider, no key: two complaints, joined by a space.
+    await user.click(screen.getByRole('button', { name: MESSAGES.en.globalSettings.addProvider }))
+    await user.click(screen.getByRole('button', { name: MESSAGES.en.globalSettings.saveChanges }))
+    const worded = (language: 'en' | 'ko') => {
+      const validation = MESSAGES[language].globalSettings.validation
+      return `${validation.nameRequired} ${validation.apiKeyMissing(validation.unnamedProvider)}`
+    }
+    expect(await screen.findByText(worded('en'))).toBeInTheDocument()
+
+    rerender(<GlobalSettings {...props} language="ko" messages={MESSAGES.ko} />)
+
+    expect(screen.getByText(worded('ko'))).toBeInTheDocument()
+    expect(screen.queryByText(worded('en'))).toBeNull()
+  })
+})
+
+describe('GlobalSettings design presets in another language', () => {
+  it('keeps each preset its name and words the rest in the UI language', async () => {
+    const stub = createElectronApiStub()
+    stub.listProviders.mockResolvedValue([])
+    render(
+      <GlobalSettings
+        messages={MESSAGES.ko}
+        language="ko"
+        onLanguageChange={() => {}}
+        theme="system"
+        onThemeChange={() => {}}
+        design="crimson"
+        onDesignChange={() => {}}
+      />,
+    )
+
+    const group = screen.getByRole('group', { name: MESSAGES.ko.globalSettings.designSystem })
+    // A name is a name — the operator looks for it, and the swatch titles carry it — so it stays as core
+    // spells it; the badge, the summary and the active marker are prose, and follow the language.
+    const crimson = within(group).getByRole('button', { name: /Crimson Signal/ })
+    expect(crimson).toHaveTextContent(MESSAGES.ko.globalSettings.designPresets.crimson.badge)
+    expect(crimson).toHaveTextContent(MESSAGES.ko.globalSettings.designPresets.crimson.summary)
+    expect(crimson).toHaveTextContent(MESSAGES.ko.globalSettings.active)
+    expect(crimson).not.toHaveTextContent(MESSAGES.en.globalSettings.designPresets.crimson.summary)
+  })
+
+  it('shows core\'s own English copy, so the catalog cannot drift from the presets it describes', () => {
+    // The English catalog repeats core's badge and summary rather than reading them, because the Korean
+    // one has to sit beside something with the same shape. This is what keeps the repetition honest:
+    // edit a preset in core/design-system.ts and this names the catalog entry still saying the old thing.
+    expect(MESSAGES.en.globalSettings.designPresets).toEqual(
+      Object.fromEntries(
+        DESIGN_PRESETS.map((preset) => [preset.id, { badge: preset.badge, summary: preset.summary }]),
+      ),
+    )
   })
 })

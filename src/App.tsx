@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import Sidebar, { type RepoListResetOutcome } from './components/Sidebar'
 import KanbanBoard from './components/KanbanBoard'
 import WorkflowQueue from './components/WorkflowQueue'
@@ -9,10 +9,13 @@ import UpdateBanner from './components/UpdateBanner'
 import { electronApi } from './electron-api'
 import {
   applyEffectiveTheme,
+  normalizeLanguagePreference,
   normalizeThemePreference,
   readCachedDesign,
+  readCachedLanguage,
   readCachedTheme,
   writeCachedDesign,
+  writeCachedLanguage,
   writeCachedTheme,
 } from './appearance-cache'
 import type { QueueRecoveryState, RepoRef } from '../core/workflow-engine'
@@ -20,7 +23,9 @@ import type { RepoWorkflowCapability } from '../core/repo-capabilities'
 import { sameRepoRef } from '../core/repo-registry'
 import { DEFAULT_DESIGN_ID, normalizeDesignId, type DesignId } from '../core/design-system'
 import type { StoredValueProblem, ThemePreference } from '../core/store'
+import { resolveUiLanguage, type LanguagePreference } from '../core/ui-language'
 import type { AppUpdateCheck } from './electron'
+import { WordedError, messagesFor, systemLanguages } from './i18n'
 
 /** Matches the board's own listing poll: this is a background diagnostic, not something to spin on. */
 const STORE_PROBLEM_POLL_MS = 30_000
@@ -48,6 +53,15 @@ function appearanceErrorMessage(err: unknown): string {
   return match && match[1] ? match[1] : raw
 }
 
+/**
+ * Why the stored language preference could not be read at mount or saved after a pick — kept as the
+ * action and core's reason rather than a sentence, so it is worded at render and follows a switch.
+ */
+interface LanguageError {
+  action: 'load' | 'save'
+  reason: string
+}
+
 export default function App() {
   const [repos, setRepos] = useState<RepoRef[]>([])
   const [selectedRepo, setSelectedRepo] = useState<RepoRef | null>(null)
@@ -57,7 +71,12 @@ export default function App() {
   const [design, setDesignState] = useState<DesignId>(readCachedDesign)
   const [themeError, setThemeError] = useState('')
   const [designError, setDesignError] = useState('')
-  const appearanceError = [designError, themeError].filter(Boolean).join(' ')
+  /**
+   * The stored language preference, from the same first-paint cache as theme and design, so a relaunch
+   * opens in the language it closed in rather than flashing the OS's until IPC answers.
+   */
+  const [language, setLanguageState] = useState<LanguagePreference>(readCachedLanguage)
+  const [languageError, setLanguageError] = useState<LanguageError | null>(null)
   /**
    * Per-axis request/settlement generations and last-confirmed values so an initial mount read or an
    * out-of-order settlement cannot overwrite a newer user selection, and a double failure falls back
@@ -65,10 +84,13 @@ export default function App() {
    */
   const themeRequestGen = useRef(0)
   const designRequestGen = useRef(0)
+  const languageRequestGen = useRef(0)
   const lastSettledThemeGen = useRef(0)
   const lastSettledDesignGen = useRef(0)
   const lastConfirmedTheme = useRef<ThemePreference>(theme)
   const lastConfirmedDesign = useRef<DesignId>(design)
+  const lastSettledLanguageGen = useRef(0)
+  const lastConfirmedLanguage = useRef<LanguagePreference>(language)
   const [update, setUpdate] = useState<AppUpdateCheck | null>(null)
   const [dismissedUpdateSha, setDismissedUpdateSha] = useState<string | null>(null)
   /** Surfaces a failed settings edit or removal, which are otherwise silent (no preflight, no form). */
@@ -150,6 +172,7 @@ export default function App() {
   function clearAppearanceErrors() {
     setDesignError('')
     setThemeError('')
+    setLanguageError(null)
   }
 
   function selectView(next: View) {
@@ -163,6 +186,37 @@ export default function App() {
     clearAppearanceErrors()
     setProjectTab(next)
   }
+
+  /**
+   * The OS's preferred languages, as state rather than a read during render: 'system' resolves against
+   * them and dates take their regional tags, so a `languagechange` (the OS list changing while the
+   * window is open) has to re-render — and re-memoise — like any other input.
+   */
+  const [osLanguages, setOsLanguages] = useState<readonly string[]>(systemLanguages)
+  useEffect(() => {
+    const sync = () => setOsLanguages(systemLanguages())
+    window.addEventListener('languagechange', sync)
+    return () => window.removeEventListener('languagechange', sync)
+  }, [])
+
+  /** The language every component renders in, and the catalog for it — handed down as a prop. */
+  const uiLanguage = resolveUiLanguage(language, osLanguages)
+  const messages = useMemo(() => messagesFor(uiLanguage, osLanguages), [uiLanguage, osLanguages])
+  /**
+   * Every refused appearance save or failed read, for the one alert each view shows. Theme and design
+   * carry core's reason alone, as on main; a language problem says which preference it is about, since
+   * the pick that caused it may have just switched every word around it.
+   */
+  const appearanceError = [
+    designError,
+    themeError,
+    languageError &&
+      (languageError.action === 'load' ? messages.language.loadFailed : messages.language.saveFailed)(
+        languageError.reason,
+      ),
+  ]
+    .filter(Boolean)
+    .join(' ')
 
   const matchingSelectedIndex = selectedRepo === null ? null : selectedRepoIndex(repos, selectedRepo)
   const selectedIndex = matchingSelectedIndex === -1 ? null : matchingSelectedIndex
@@ -339,6 +393,25 @@ export default function App() {
         setDesignState(DEFAULT_DESIGN_ID)
         setDesignError(appearanceErrorMessage(err))
       })
+    // Language follows the same rules: a pick made while this read was in flight wins (main answers
+    // IPC in order, so this read carries the value from before it), and a read that fails falls back
+    // to 'system' with the reason shown.
+    Promise.resolve()
+      .then(() => electronApi().ui.getLanguage())
+      .then((saved) => {
+        if (cancelled || languageRequestGen.current !== 0) return
+        const normalized = normalizeLanguagePreference(saved)
+        lastConfirmedLanguage.current = normalized
+        writeCachedLanguage(normalized)
+        setLanguageState(normalized)
+      })
+      .catch((err) => {
+        if (cancelled || languageRequestGen.current !== 0) return
+        lastConfirmedLanguage.current = 'system'
+        writeCachedLanguage('system')
+        setLanguageState('system')
+        setLanguageError({ action: 'load', reason: appearanceErrorMessage(err) })
+      })
     return () => {
       cancelled = true
     }
@@ -419,6 +492,48 @@ export default function App() {
     }
   }
 
+  // `<html lang>` drives screen-reader pronunciation and the browser's CJK font fallback, so it has to
+  // follow the rendered language rather than index.html's static `en`; before paint, like `data-theme`.
+  useLayoutEffect(() => {
+    document.documentElement.lang = uiLanguage
+  }, [uiLanguage])
+
+  /**
+   * Switches at once and persists in the background, exactly like `setTheme` and `setDesign`: only the
+   * newest pick decides what stays on screen, and a refused write — the store refuses every write while
+   * config.json cannot be read — falls back to what the store actually holds, with the reason shown in
+   * the view's appearance alert: Global settings' own, or the banner above every other view.
+   */
+  async function setLanguage(next: LanguagePreference) {
+    setLanguageError(null)
+    const request = (languageRequestGen.current += 1)
+    setLanguageState(next)
+    try {
+      await electronApi().ui.setLanguage(next)
+      if (request > lastSettledLanguageGen.current) {
+        lastSettledLanguageGen.current = request
+        lastConfirmedLanguage.current = next
+      }
+      if (languageRequestGen.current === request) {
+        writeCachedLanguage(next)
+      }
+    } catch (err) {
+      const actual = await Promise.resolve()
+        .then(() => electronApi().ui.getLanguage())
+        .then(normalizeLanguagePreference)
+        .catch(() => lastConfirmedLanguage.current)
+      if (languageRequestGen.current !== request) return
+      lastSettledLanguageGen.current = request
+      lastConfirmedLanguage.current = actual
+      writeCachedLanguage(actual)
+      setLanguageState(actual)
+      setLanguageError({ action: 'save', reason: appearanceErrorMessage(err) })
+    } finally {
+      // A refusal usually means config.json just became unreadable; say so now, not on the next 30s poll.
+      void refreshStoreProblems()
+    }
+  }
+
   useEffect(() => {
     let cancelled = false
 
@@ -448,13 +563,13 @@ export default function App() {
     if (!update) return
     const force =
       update.runningTaskCount === 0 ||
-      window.confirm(`${update.runningTaskCount} workflow task(s) are still running. Restart anyway?`)
+      window.confirm(messages.app.confirmRestartWithRunningTasks(update.runningTaskCount))
     if (!force) return
     try {
       await electronApi().app.relaunch(update.runningTaskCount > 0)
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
-      if (window.confirm(`${message}. Restart anyway?`)) {
+      if (window.confirm(messages.app.confirmRestartAfterError(message))) {
         await electronApi().app.relaunch(true)
       }
     }
@@ -641,34 +756,23 @@ export default function App() {
       const outcome = await electronApi().workflow.confirmQueueRecovery()
       // Every non-success outcome is surfaced by throwing, because Sidebar's own catch is what puts a
       // message on screen. None of them carries the backend's error text — see QueueRecoveryOutcome.
+      // The ones MAO words itself are WordedErrors, so the card re-words them if the language changes
+      // while it is up; `outcome.reason` is core's text and stays a plain Error.
       if (outcome.kind === 'unverified') throw new Error(outcome.reason)
       if (outcome.kind === 'restart-required') {
-        throw new Error(
-          'This MAO process observed a whole-file read failure, so it cannot safely write the repaired ' +
-            'settings. Nothing was written; repair the file if needed, then restart MAO.',
-        )
+        throw new WordedError((m) => m.app.queueOutcome.restartRequired, messages)
       }
       if (outcome.kind === 'superseded') {
-        throw new Error(
-          'The stored queue changed while confirming, so nothing was written. Something else is writing ' +
-            'the config file — re-check it and try again.',
-        )
+        throw new WordedError((m) => m.app.queueOutcome.recover.superseded, messages)
       }
       if (outcome.kind === 'write-failed') {
-        throw new Error(
-          'The replacement write failed, so what reached the config file is unknown and automation stays ' +
-            'halted. MAO recorded a persistence marker; reconcile the stored queue with GitHub, clear ' +
-            'that marker through the recovery card, then restart MAO.',
-        )
+        throw new WordedError((m) => m.app.queueOutcome.recover.writeFailed, messages)
       }
       if (outcome.kind === 'invalid-replacement') {
-        throw new Error(
-          'MAO rejected the replacement queue before writing because it contains an invalid task. Nothing ' +
-            'was written and automation stays halted. Inspect the retained tasks, then try again.',
-        )
+        throw new WordedError((m) => m.app.queueOutcome.recover.invalidReplacement, messages)
       }
       if (outcome.kind === 'already-readable') {
-        throw new Error('The stored queue reads normally again — nothing was written. Restart MAO to load it.')
+        throw new WordedError((m) => m.app.queueOutcome.recover.alreadyReadable, messages)
       }
     } finally {
       await refreshQueueRecovery()
@@ -690,33 +794,20 @@ export default function App() {
     try {
       const outcome = await electronApi().workflow.resaveQueue()
       if (outcome.kind === 'already-readable') {
-        throw new Error('The stored queue reads normally again — nothing was written.')
+        throw new WordedError((m) => m.app.queueOutcome.resave.alreadyReadable, messages)
       }
       if (outcome.kind === 'superseded') {
-        throw new Error(
-          'The stored queue changed while saving, so nothing was written. Something else is writing the ' +
-            'config file — re-check it and try again.',
-        )
+        throw new WordedError((m) => m.app.queueOutcome.resave.superseded, messages)
       }
       if (outcome.kind === 'unverified') throw new Error(outcome.reason)
       if (outcome.kind === 'restart-required') {
-        throw new Error(
-          'This MAO process observed a whole-file read failure, so it cannot safely write the repaired ' +
-            'settings. Nothing was written; repair the file if needed, then restart MAO.',
-        )
+        throw new WordedError((m) => m.app.queueOutcome.restartRequired, messages)
       }
       if (outcome.kind === 'write-failed') {
-        throw new Error(
-          'The save failed, so what reached the config file is unknown. MAO recorded a persistence ' +
-            'marker; reconcile the stored queue with GitHub, clear that marker through the recovery ' +
-            'card, then restart MAO.',
-        )
+        throw new WordedError((m) => m.app.queueOutcome.resave.writeFailed, messages)
       }
       if (outcome.kind === 'invalid-replacement') {
-        throw new Error(
-          'MAO rejected this session\'s queue before writing because it contains an invalid task. Nothing ' +
-            'was written. Inspect the in-memory queue, then try again.',
-        )
+        throw new WordedError((m) => m.app.queueOutcome.resave.invalidReplacement, messages)
       }
     } finally {
       await refreshStoreProblems()
@@ -840,11 +931,15 @@ export default function App() {
         onClearPersistenceBroken={clearWorkflowPersistenceBroken}
         view={view}
         onViewChange={selectView}
+        messages={messages}
+        language={language}
+        onLanguageChange={setLanguage}
       />
 
       <main className="flex-1 mx-auto w-full max-w-[1120px] px-6 py-8">
         {update && (
           <UpdateBanner
+            messages={messages}
             update={update}
             onRestart={restartForUpdate}
             onDismiss={() => {
@@ -862,26 +957,27 @@ export default function App() {
               className="btn btn-secondary text-xs"
               onClick={clearAppearanceErrors}
             >
-              Dismiss
+              {messages.app.dismiss}
             </button>
           </div>
         )}
 
         {view === 'global-settings' ? (
           <GlobalSettings
+            messages={messages}
             theme={theme}
             onThemeChange={setTheme}
             design={design}
             onDesignChange={setDesign}
             appearanceError={appearanceError}
             onDismissAppearanceError={clearAppearanceErrors}
+            language={language}
+            onLanguageChange={setLanguage}
           />
         ) : !selected ? (
           <div>
-            <h2>Welcome to MAO</h2>
-            <p className="text-muted mt-2 text-sm">
-              Add a repository from the sidebar to see its issues and pull requests here.
-            </p>
+            <h2>{messages.app.welcomeTitle}</h2>
+            <p className="text-muted mt-2 text-sm">{messages.app.welcomeHint}</p>
           </div>
         ) : (
           <div>
@@ -898,33 +994,38 @@ export default function App() {
                 className={`tab ${projectTab === 'board' ? 'active' : ''}`}
                 onClick={() => selectProjectTab('board')}
               >
-                Board
+                {messages.app.tabs.board}
               </button>
               <button
                 className={`tab ${projectTab === 'queue' ? 'active' : ''}`}
                 onClick={() => selectProjectTab('queue')}
               >
-                Queue
+                {messages.app.tabs.queue}
               </button>
               <button
                 className={`tab ${projectTab === 'graph' ? 'active' : ''}`}
                 onClick={() => selectProjectTab('graph')}
               >
-                Graph
+                {messages.app.tabs.graph}
               </button>
               <button
                 className={`tab ${projectTab === 'settings' ? 'active' : ''}`}
                 onClick={() => selectProjectTab('settings')}
               >
-                Settings
+                {messages.app.tabs.settings}
               </button>
             </div>
 
-            {projectTab === 'board' && <KanbanBoard repo={selected} />}
-            {projectTab === 'queue' && <WorkflowQueue repo={selected} />}
-            {projectTab === 'graph' && <CommitGraph repo={selected} />}
+            {projectTab === 'board' && <KanbanBoard messages={messages} repo={selected} />}
+            {projectTab === 'queue' && <WorkflowQueue messages={messages} repo={selected} />}
+            {projectTab === 'graph' && <CommitGraph messages={messages} repo={selected} />}
             {projectTab === 'settings' && (
-              <ProjectSettings repo={selected} onChange={updateSelectedRepo} onRemove={removeSelectedRepo} />
+              <ProjectSettings
+                messages={messages}
+                repo={selected}
+                onChange={updateSelectedRepo}
+                onRemove={removeSelectedRepo}
+              />
             )}
           </div>
         )}

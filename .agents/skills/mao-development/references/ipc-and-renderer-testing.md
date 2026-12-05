@@ -1,6 +1,6 @@
 # IPC surface and renderer testing
 
-Tier 3 reference — read when touching `electron/ipc.ts`, `electron/preload.ts`, `electron/main.ts`, `src/` or `vitest.config.ts`. Rule summary: [AGENTS.md](../../../../AGENTS.md). Playbook: [SKILL.md](../SKILL.md).
+Tier 3 reference — read when touching `electron/ipc.ts`, `electron/preload.ts`, `electron/main.ts`, `src/` (including `src/i18n/`) or `vitest.config.ts`. Rule summary: [AGENTS.md](../../../../AGENTS.md). Playbook: [SKILL.md](../SKILL.md).
 
 The store-problem poll and list adoption in `src/App.tsx`: [store-and-recovery.md](store-and-recovery.md).
 A channel's own rules live with its subsystem: `github:setRepos` in
@@ -103,8 +103,8 @@ So a green run does not replace an authorized `npm run dev` smoke test:
 - Proof: `src/electron-api.test.ts` fails on the identifier `electronAPI` anywhere in `src/` outside
   `src/electron.d.ts`, `src/electron-api.ts`, `src/main.tsx` and test code, comments included.
 - Outside tests, from `core/` import types, plus values only from `core/agent-selection.ts`,
-  `core/ai/provider-options.ts`, `core/commit-graph.ts`, `core/design-system.ts` and
-  `core/repo-registry.ts`: they are pure, and their own `core/` imports are `import type` or another
+  `core/ai/provider-options.ts`, `core/commit-graph.ts`, `core/design-system.ts`,
+  `core/repo-registry.ts` and `core/ui-language.ts`: they are pure, and their own `core/` imports are `import type` or another
   module on this list, so nothing Node-side enters the bundle.
 - Never import a value from another `core/` module. Re-implementing one of these rules in `src/` is
   worse: the board and the registry then disagree on repository identity.
@@ -155,6 +155,52 @@ So a green run does not replace an authorized `npm run dev` smoke test:
 - A behaviour change needs a test under `src/**/*.test.tsx`; run `npx vitest run --project renderer`.
   `tsc --noEmit` reads types and `npx vite build` proves the bundle links: both stay green for code
   that stack-overflows on the first click.
+
+## When adding renderer text or a UI language
+
+- Text lives in `src/i18n/messages/`, one module per component: `en`, then each other language typed
+  `const ko: typeof en`, exported as `Record<UiLanguage, typeof en>`. `src/i18n/index.ts` composes them
+  into `Messages`/`MESSAGES`, so a missing key or a drifted message parameter is a lint error.
+- Components read text only from their `messages` prop (props-down, no context), which is also how a test
+  mounts one in a chosen language. Never a TSX literal.
+- `src/App.tsx` resolves the stored `language` with `resolveUiLanguage()` (`core/ui-language.ts`): an
+  explicit choice wins; `'system'` or an unusable value takes the OS's first supported language, else
+  English. It tracks the OS's languages through `languagechange` and hands `messagesFor()`'s catalog down.
+  `<html lang>` follows it, and the first paint reads the `mao:language` cache (`src/appearance-cache.ts`,
+  `primeDocumentAppearance()`): a per-window convenience, never the source of truth.
+- A language save follows theme and design: optimistic and generation-guarded; a refused save re-reads
+  the stored value and reverts to it, then reports through `appearanceError`: Global settings' own alert,
+  or the banner above every other view (`role="alert"`, dismissable). One alert per view, never a second
+  one in the sidebar. The mount read is ignored once the operator has picked.
+- `LANGUAGE_NAMES` are endonyms carrying their own `lang`, never translated: an operator who picks a
+  language they cannot read must be able to read the way back.
+- Dates: `toLocaleString(messages.dateLocales)` or `Intl.DateTimeFormat([...messages.dateLocales], …)`,
+  never the bare language. `messagesFor()` puts the OS's own regional tags for the rendered language
+  first, so an `en-GB` machine keeps day-first dates.
+- Text MAO words and keeps in state (an error, a status line, an outcome) is a `Wording` —
+  `{ word: (m) => … }`, or a thrown `WordedError` — or the typed outcome itself, worded at render. A
+  finished string stays in the old language after a switch.
+- Text core writes is shown as received, never translated: store reports, preflight refusals,
+  queue-recovery reasons, task errors, model-catalog failure reasons, anything from GitHub. It is shared
+  with the CLI and bound by core's value-free reporting rules.
+- A design preset's name is a name, shown as core spells it; its badge and summary come from the catalog.
+  `src/components/GlobalSettings.test.tsx` pins the English copy to `DESIGN_PRESETS`.
+
+Proofs, and what stays a review item:
+
+- `src/i18n/no-hardcoded-text.test.ts` (AST) fails on letter-bearing JSX text, display attributes
+  (`placeholder`, `title`, `aria-label`, …), literals rendered through `{…}` (inside a template's `${…}`
+  too), option `label`s, `new Error`/`confirm` text, and a catalog read thrown inside a plain `Error`
+  (use `WordedError`). Only intrinsic elements exempt non-display attributes, SVG geometry and paint
+  included; a component exempts only `key`. `value` is exempt except on an `<input>` whose `type` can be
+  `button`, `submit` or `reset`, where it is the label; a `type` with no literal (`type={kind}`) stays a
+  review item.
+- `src/i18n/catalog.test.ts` fails on English left in a non-English value, calling every message
+  function with several argument shapes so each conditional branch is read. A Latin word kept on purpose
+  (a product name, an identifier) goes in `src/test/korean-latin.ts` with its reason.
+- `src/i18n/korean-sweep.test.tsx` renders the Korean UI across views and states and fails on English a
+  helper or setter puts on screen. A new screen or state goes into the sweep.
+- Review items: a screen the sweep does not reach, a date's locale, state-held wording.
 
 ## When adding a renderer regression test
 

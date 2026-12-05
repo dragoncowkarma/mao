@@ -21,6 +21,7 @@ import {
   type StoreWriteLock,
   type StoreWriteLockOptions,
 } from './store-file.ts'
+import { LANGUAGE_PREFERENCES, isLanguagePreference, type LanguagePreference } from './ui-language.ts'
 import { WORKFLOW_ACTIVE_LABEL, WORKFLOW_TASK_STATUSES } from './workflow-engine.ts'
 import type { QueuedTask, RepoRef } from './workflow-engine.ts'
 
@@ -45,6 +46,16 @@ export interface MaoStoreSchema {
   buildSha: string
   theme: ThemePreference
   design: DesignId
+  /**
+   * The GUI's display language — see `core/ui-language.ts`, which owns the list of languages and how
+   * `'system'` resolves against the OS. Read by the Electron GUI; `mao config set-language` writes it.
+   *
+   * A scalar checked like `design`, not through `STORED_SHAPE_RULES` (array-only): a value no picker can
+   * show reads as `'system'`, is reported by `problems()` until a language write heals it (either GUI
+   * picker, or `mao config set-language`, neither preflighted nor touching GitHub), and is refused on
+   * write. Losing it starts or stops no unattended work.
+   */
+  language: LanguagePreference
 }
 
 export const MAO_STORE_DEFAULTS: MaoStoreSchema = {
@@ -55,6 +66,7 @@ export const MAO_STORE_DEFAULTS: MaoStoreSchema = {
   buildSha: '',
   theme: 'system',
   design: DEFAULT_DESIGN_ID,
+  language: 'system',
 }
 
 type UnknownRecord = Record<string, unknown>
@@ -536,6 +548,23 @@ export function describeUnusableDesign(raw: unknown, source: string): string | n
 }
 
 /**
+ * The actionable report for a stored `language` that is not a preference the GUI can show — or `null`
+ * when it is usable. Value-free for the same reason as `describeUnusableDesign()`, and reported for the
+ * same contract: `usableStoredValue()` reads it as `'system'`, and every such correction is surfaced
+ * until a language write heals it.
+ */
+export function describeUnusableLanguage(raw: unknown, source: string): string | null {
+  if (isLanguagePreference(raw)) return null
+  return (
+    `[store] "language" in ${source} is ${describeStoredType(raw)}, not one of ` +
+    `${LANGUAGE_PREFERENCES.join(', ')} — ignoring it and following the OS's languages ("system") for ` +
+    `this session. No stored value is shown in this report. The invalid value is still in ${source}; ` +
+    'pick a language in the sidebar menu or Global settings, or run `mao config set-language <language>`, ' +
+    'to replace it.'
+  )
+}
+
+/**
  * Which part of a stored value the schema cannot use.
  *
  * Three states rather than a message-or-nothing, because both the correction and the safe recovery
@@ -593,12 +622,12 @@ interface StoredShapeRule<K extends keyof MaoStoreSchema> {
  *
  * A table rather than a predicate over every schema key, because `describeStoredProblems()` iterates it
  * to decide what to *read*: electron-store re-reads and re-parses the whole config file on every `get`,
- * so walking all seven schema fields to have three of them answer `null` would cost seven full file reads
+ * so walking all eight schema fields to have three of them answer `null` would cost eight full file reads
  * per call, on the main process, in the `finally` of every repository-list write. It is **three** array
- * fields (plus the scalar `design` check in `describeStoredProblems`), not one, so each `problems()` call
- * is four of those reads — which is why the queue latch is derived once at boot (`core/app.ts`) and never
- * re-probed from the `'change'` path: routing it through there would have put four whole-config reads and
- * four `JSON.parse`s on every queue change, and `config.json` carries up to `MAX_FINISHED_TASKS` finished
+ * fields (plus the scalar `design` and `language` checks in `describeStoredProblems`), not one, so each
+ * `problems()` call is five of those reads — which is why the queue latch is derived once at boot
+ * (`core/app.ts`) and never re-probed from the `'change'` path: routing it through there would have put
+ * five whole-config reads and five `JSON.parse`s on every queue change, and `config.json` carries up to `MAX_FINISHED_TASKS` finished
  * tasks with their full prompts and AI output.
  */
 const STORED_SHAPE_RULES: { [K in keyof MaoStoreSchema]?: StoredShapeRule<K> } = {
@@ -674,6 +703,7 @@ function storedValueDefect(
  */
 function usableStoredValue<K extends keyof MaoStoreSchema>(key: K, raw: MaoStoreSchema[K]): MaoStoreSchema[K] {
   if (key === 'design') return normalizeDesignId(raw) as MaoStoreSchema[K]
+  if (key === 'language') return (isLanguagePreference(raw) ? raw : 'system') as MaoStoreSchema[K]
   const rule = storedShapeRule(key)
   if (rule === undefined) return raw
   if (!Array.isArray(raw)) return structuredClone(MAO_STORE_DEFAULTS[key])
@@ -740,6 +770,13 @@ function describeInvalidStoredWrite<K extends keyof MaoStoreSchema>(
     return (
       `[store] Refusing to write "design" in ${source}: expected one of ${DESIGN_IDS.join(', ')}, ` +
       `received ${describeStoredType(value)}. Nothing was written.`
+    )
+  }
+  if (key === 'language') {
+    if (isLanguagePreference(value)) return null
+    return (
+      `[store] Refusing to write "language" in ${source}: expected one of ` +
+      `${LANGUAGE_PREFERENCES.join(', ')}, received ${describeStoredType(value)}. Nothing was written.`
     )
   }
   const predicate =
@@ -835,6 +872,10 @@ function storedValueProblem<K extends keyof MaoStoreSchema>(
     const message = describeUnusableDesign(raw, source)
     return message === null ? null : { field, source, message, defect: 'value', nothingUsable: true }
   }
+  if (field === 'language') {
+    const message = describeUnusableLanguage(raw, source)
+    return message === null ? null : { field, source, message, defect: 'value', nothingUsable: true }
+  }
   const rule = storedShapeRule(field)
   if (rule === undefined) return null
   const defect = storedValueDefect(raw, rule.usableEntry)
@@ -876,8 +917,9 @@ export function describeHealedStoredValue(problem: StoredValueProblem): string {
  * electron-store backend re-reads the file on every `get`.
  *
  * Read-only, like the guard: nothing here repairs the file. Only the array fields `STORED_SHAPE_RULES`
- * has a rule for — plus scalar `design`, which is checked separately because `storedValueDefect()` is
- * array-only — are read at all; see `STORED_SHAPE_RULES` for why reading the rest would not be free.
+ * has a rule for — plus the scalars `design` and `language`, which are checked separately because
+ * `storedValueDefect()` is array-only — are read at all; see `STORED_SHAPE_RULES` for why reading the
+ * rest would not be free.
  */
 export function describeStoredProblems(
   readRaw: <K extends keyof MaoStoreSchema>(key: K) => MaoStoreSchema[K],
@@ -888,8 +930,11 @@ export function describeStoredProblems(
     const problem = storedValueProblem(field, readRaw(field), source)
     if (problem !== null) problems.push(problem)
   }
-  const designProblem = storedValueProblem('design', readRaw('design'), source)
-  if (designProblem !== null) problems.push(designProblem)
+  // The two scalars, checked by name because `storedValueDefect()` is array-only.
+  for (const field of ['design', 'language'] as const) {
+    const problem = storedValueProblem(field, readRaw(field), source)
+    if (problem !== null) problems.push(problem)
+  }
   return problems
 }
 

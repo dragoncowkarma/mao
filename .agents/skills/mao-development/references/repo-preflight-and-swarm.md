@@ -364,7 +364,8 @@ verification matrix there ([SKILL.md](../SKILL.md)). Check, in order:
 
 1. Architecture rules: `core/` Electron-free? Logic in shells? Does the `core` vitest project still run
    with no plugins and no DOM?
-2. Lockstep files: every row of `AGENTS.md`'s table, including the stage labels/options in all three UI copies.
+2. Lockstep files: every row of `AGENTS.md`'s table, including the stage labels in `src/i18n/messages/common.ts`
+   and `ALL_STAGES` in `GlobalSettings.tsx`.
 3. New store-shape rule: does the field latch? Do whole-file observations upgrade it to restart-only?
    Are fresh observations limited to recovery, auto-trigger and imminent public-write boundaries? Does
    the report's scope match the correction's (reported more than corrected is allowed, not the reverse)?
@@ -374,6 +375,8 @@ verification matrix there ([SKILL.md](../SKILL.md)). Check, in order:
 5. Domain invariants: every item in `AGENTS.md`, starting with maker-checker, CI gate, timeouts, error-not-crash.
 6. Secrets hygiene: `gitleaks git --log-opts="<base>..<head>" --redact` for a published PR.
 7. Style: match surrounding code; there is no autoformatter.
+8. Renderer text: every language's catalog, dates through `messages.dateLocales`, state-held text as a
+   `Wording`, core's text untranslated ([ipc-and-renderer-testing.md](ipc-and-renderer-testing.md)).
 
 For a human request this is **local verification**. A GitHub comment, approval or merge needs explicit
 user authorization; "review this" grants none.

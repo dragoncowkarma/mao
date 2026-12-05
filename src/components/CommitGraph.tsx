@@ -2,8 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { electronApi } from '../electron-api'
 import { layoutCommitGraph, type CommitGraphData, type GraphRow } from '../../core/commit-graph'
 import type { RepoRef } from '../../core/workflow-engine'
+import type { Messages } from '../i18n'
 
 interface CommitGraphProps {
+  /** Every string the graph shows, in the language the operator picked. */
+  messages: Messages
   repo: RepoRef
 }
 
@@ -40,20 +43,23 @@ function truncatedStubPath(row: GraphRow): string {
 
 /**
  * Date and minute, 24-hour so every row's stamp is the same width under `tabular-nums`. A date alone made a
- * morning commit and the evening merge after it read as one moment.
+ * morning commit and the evening merge after it read as one moment. Built per language (`dateLocales`), not
+ * once at module load: a formatter made with the machine's locale ignored the language the operator chose.
  */
-const COMMIT_TIME = new Intl.DateTimeFormat(undefined, {
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-  hour: '2-digit',
-  minute: '2-digit',
-  hourCycle: 'h23',
-})
+function commitTimeFormat(locales: readonly string[]): Intl.DateTimeFormat {
+  return new Intl.DateTimeFormat([...locales], {
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  })
+}
 
-function commitTime(iso: string): string {
+function commitTime(iso: string, format: Intl.DateTimeFormat): string {
   const time = Date.parse(iso)
-  return Number.isNaN(time) ? '' : COMMIT_TIME.format(time)
+  return Number.isNaN(time) ? '' : format.format(time)
 }
 
 /** One row's slice of the graph. Rows are equal height, so each strip continues the one above it. */
@@ -94,7 +100,7 @@ function LaneStrip({ row, width }: { row: GraphRow; width: number }) {
   )
 }
 
-export default function CommitGraph({ repo }: CommitGraphProps) {
+export default function CommitGraph({ messages, repo }: CommitGraphProps) {
   const [data, setData] = useState<CommitGraphData | null>(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
@@ -135,19 +141,17 @@ export default function CommitGraph({ repo }: CommitGraphProps) {
 
   const layout = useMemo(() => (data ? layoutCommitGraph(data) : null), [data])
   const defaultBranch = data?.defaultBranch
+  const timeFormat = useMemo(() => commitTimeFormat(messages.dateLocales), [messages.dateLocales])
+  const text = messages.commitGraph
 
   return (
     <div>
       <div className="flex flex-wrap items-baseline justify-between gap-4">
-        <h2>Graph</h2>
+        <h2>{text.heading}</h2>
         <div className="flex items-center gap-3">
-          {data && (
-            <span className="text-muted text-xs">
-              {data.commits.length} commits · {data.branches.length} branches
-            </span>
-          )}
+          {data && <span className="text-muted text-xs">{text.counts(data.commits.length, data.branches.length)}</span>}
           <button onClick={() => void load()} disabled={loading} className="btn btn-secondary">
-            {loading ? 'Loading…' : 'Refresh'}
+            {loading ? text.loading : text.refresh}
           </button>
         </div>
       </div>
@@ -156,21 +160,20 @@ export default function CommitGraph({ repo }: CommitGraphProps) {
 
       {data && (data.omittedBranches > 0 || !data.branchListComplete) && (
         <p className="text-muted mt-2 text-xs">
-          Showing {data.branches.length} branches; {data.branchListComplete ? '' : 'at least '}
-          {data.omittedBranches} more not drawn.
+          {text.omittedBranches(data.branches.length, data.omittedBranches, data.branchListComplete)}
         </p>
       )}
 
       {/* Separate from the branch notice: a short-branched repo with long history truncates without
           omitting a branch, and a many-branched repo can omit branches with every root loaded. */}
       {layout?.rows.some((row) => row.truncated) && (
-        <p className="text-muted mt-2 text-xs">Dashed lines continue beyond the loaded history.</p>
+        <p className="text-muted mt-2 text-xs">{text.truncated}</p>
       )}
 
-      {layout && layout.rows.length === 0 && <p className="text-muted mt-4 text-sm">No commits</p>}
+      {layout && layout.rows.length === 0 && <p className="text-muted mt-4 text-sm">{text.noCommits}</p>}
 
       {layout && layout.rows.length > 0 && (
-        <ol className="graph-list mt-4" aria-label={`Commit graph for ${repo.owner}/${repo.repo}`}>
+        <ol className="graph-list mt-4" aria-label={text.listLabel(`${repo.owner}/${repo.repo}`)}>
           {layout.rows.map((row) => (
             <li key={row.commit.sha} className="graph-row">
               <LaneStrip row={row} width={layout.width} />
@@ -187,7 +190,7 @@ export default function CommitGraph({ repo }: CommitGraphProps) {
                 {row.commit.message}
               </a>
               <span className="graph-meta text-muted">
-                <code>{row.commit.sha.slice(0, 7)}</code> · {row.commit.author} · {commitTime(row.commit.date)}
+                <code>{row.commit.sha.slice(0, 7)}</code> · {row.commit.author} · {commitTime(row.commit.date, timeFormat)}
               </span>
             </li>
           ))}

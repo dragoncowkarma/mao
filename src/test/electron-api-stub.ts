@@ -8,6 +8,7 @@ import type { CommitGraphData } from '../../core/commit-graph'
 import type { RepoWorkflowCapability } from '../../core/repo-capabilities'
 import { applyRepoListEdit } from '../../core/repo-registry'
 import type { DesignId, StoredValueProblem, ThemePreference } from '../../core/store'
+import type { LanguagePreference } from '../../core/ui-language'
 import type {
   QueuedTask,
   QueueRecoveryOutcome,
@@ -72,6 +73,14 @@ export function createElectronApiStub(initialRepos: RepoRef[] = [], initialProbl
   const getDesign = vi.fn(async (): Promise<DesignId> => currentDesign)
   const setDesign = vi.fn(async (next: DesignId): Promise<void> => {
     currentDesign = next
+  })
+  // 'system', like a fresh install, and stateful like theme and design so a remount reads back a pick.
+  // jsdom reports `navigator.languages` as en-US, so every existing test keeps rendering English; a test
+  // about another language re-programs `getLanguage` before mounting.
+  let currentLanguage: LanguagePreference = 'system'
+  const getLanguage = vi.fn(async (): Promise<LanguagePreference> => currentLanguage)
+  const setLanguage = vi.fn(async (next: LanguagePreference): Promise<void> => {
+    currentLanguage = next
   })
   const checkUpdate = vi.fn(
     async (): Promise<AppUpdateCheck> => ({
@@ -170,6 +179,8 @@ export function createElectronApiStub(initialRepos: RepoRef[] = [], initialProbl
       setTheme,
       getDesign,
       setDesign,
+      getLanguage,
+      setLanguage,
     },
   } satisfies ElectronApi
 
@@ -207,5 +218,7 @@ export function createElectronApiStub(initialRepos: RepoRef[] = [], initialProbl
     confirmQueueRecovery,
     resaveQueue,
     clearPersistenceBroken,
+    getLanguage,
+    setLanguage,
   }
 }

@@ -49,8 +49,8 @@ A wrong container reads as a cloned default for every field.
   `aiProviders`/`workflowTasks` list, before any backend read or write.
 - `WorkflowEngine` runs `validateWrite()` on `[...queue, task]` before adopting it: a rejected
   enqueue cannot pollute memory or forge a marker.
-- `describeInvalidStoredWrite` covers those two fields only: rejecting `githubRepos` entries would
-  strand a store an older build wrote.
+- `describeInvalidStoredWrite` covers those two lists and the scalars `design` and `language`, never
+  `githubRepos` entries: rejecting them would strand a store an older build wrote.
 
 ## When adding a store field
 
@@ -72,6 +72,9 @@ A wrong container reads as a cloned default for every field.
    without a defect: `workflowTasks` normalizes too.
 4. Structured array: validate container and nested shapes, reject the whole invalid list on
    `set`/`setIfUnchanged` (add it to `describeInvalidStoredWrite`; nothing forces that), count sparse holes as invalid (JSON makes them `null`).
+   A scalar with a fixed set of values (`design`, `language`): normalize it in `usableStoredValue`,
+   report it from `storedValueProblem` and `describeStoredProblems` until a write heals it, refuse an
+   invalid write in `describeInvalidStoredWrite`, and log `describeHealedStoredValue` from its CLI setter.
 5. A report gating a destructive control: decide it in `StoredValueProblem` in core, like
    `nothingUsable`, so a new kind fails closed.
 6. Widening `StoredValueProblem` with a required member fails `npm run lint` in
@@ -302,7 +305,7 @@ place, so a lockless reader can catch it half-done. The desktop app does not kee
 
 | Value | When two processes change it |
 | --- | --- |
-| `githubToken`, `theme`, `design`, `buildSha`, `import-providers` | plain `set`: last write wins |
+| `githubToken`, `theme`, `design`, `language`, `buildSha`, `import-providers` | plain `set`: last write wins |
 | repositories, `repos add`/`remove` | written if unchanged; re-planned and re-preflighted up to `MAX_REPO_LIST_ATTEMPTS` (3), then `Nothing was written: …` |
 | repositories, desktop app | only the window's edit applies to the list stored now; a settings edit to a repository removed elsewhere is dropped |
 | providers, Global settings | written if still the list loaded or last saved, else `reopen Global settings and apply the edit again` |

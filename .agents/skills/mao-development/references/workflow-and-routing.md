@@ -268,6 +268,7 @@ config set-token <token>  # argv: never a real token from an agent terminal
 config import-providers <file>  # JSON array of AiProviderConfig
 config set-theme <light|dark|system>
 config set-design <classic|crimson|console>
+config set-language <system|en|ko>  # GUI language; 'system' follows the OS, else English
 config show  # secrets redacted as '[set]'
 providers models [--json]  # built-in + refreshed model lists, per provider
 providers refresh-models [--provider <agy|claude|codex>]  # exit 1 if one failed or the cache was not saved

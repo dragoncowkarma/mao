@@ -9,6 +9,7 @@ import { createAiProvider, type AiProviderConfig, type DiscoverableProviderKind 
 import { startModelCatalogRefresher } from '../core/model-catalog.ts'
 import { QUEUE_PERSISTENCE_BROKEN, type RepoRef, type RunOverride } from '../core/workflow-engine.ts'
 import type { DesignId, ThemePreference } from '../core/store.ts'
+import type { LanguagePreference } from '../core/ui-language.ts'
 import {
   assertCanClearPersistenceBroken,
   clearPersistenceBrokenMarker,
@@ -220,5 +221,13 @@ export function registerIpcHandlers() {
 
   ipcMain.handle('ui:setDesign', (_event, design: DesignId) => {
     store.set('design', design)
+  })
+
+  // Already normalised by the store's read guard: a value no picker can show reads as 'system' and is
+  // reported through `app:storeProblems` until a language write replaces it.
+  ipcMain.handle('ui:getLanguage', () => store.get('language'))
+
+  ipcMain.handle('ui:setLanguage', (_event, language: LanguagePreference) => {
+    store.set('language', language)
   })
 }

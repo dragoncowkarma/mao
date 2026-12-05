@@ -15,24 +15,26 @@ import {
 } from '../../core/ai/provider-options'
 import { DEFAULT_DESIGN_ID, DESIGN_PRESETS, type DesignId } from '../../core/design-system'
 import type { ThemePreference } from '../../core/store'
+import { LANGUAGE_PREFERENCES, type LanguagePreference } from '../../core/ui-language'
+import { LANGUAGE_NAMES, uiLanguageFor, wordIn, type Messages, type Wording } from '../i18n'
 
 const ALL_STAGES: AgentStage[] = ['issue', 'pr', 'review', 'merge']
-const STAGE_LABELS: Record<AgentStage, string> = { issue: 'Issue', pr: 'PR', review: 'Review', merge: 'Merge' }
 
 interface GlobalSettingsProps {
+  /** Every string this pane shows, in the language the operator picked. */
+  messages: Messages
   theme: ThemePreference
   onThemeChange: (theme: ThemePreference) => void | Promise<void>
+  /** The stored language preference — the same state the sidebar's language menu edits. */
+  language: LanguagePreference
+  onLanguageChange: (language: LanguagePreference) => void | Promise<void>
   design?: DesignId
   onDesignChange?: (design: DesignId) => void | Promise<void>
   appearanceError?: string
   onDismissAppearanceError?: () => void
 }
 
-const THEME_OPTIONS: { value: ThemePreference; label: string }[] = [
-  { value: 'light', label: 'Light' },
-  { value: 'dark', label: 'Dark' },
-  { value: 'system', label: 'System' },
-]
+const THEME_OPTIONS: ThemePreference[] = ['light', 'dark', 'system']
 
 function emptyProvider(): AiProviderConfig {
   return { id: crypto.randomUUID(), name: '', kind: 'api', apiFormat: 'anthropic' }
@@ -42,34 +44,28 @@ function emptyPreset(): ModelEffortPreset {
   return { id: crypto.randomUUID(), model: '' }
 }
 
-function validateProviders(providers: AiProviderConfig[]): string[] {
+function validateProviders(providers: AiProviderConfig[], messages: Messages): string[] {
+  const text = messages.globalSettings.validation
   const errors: string[] = []
   const seenNames = new Set<string>()
 
   for (const p of providers) {
     const name = p.name.trim()
-    const label = name || 'Unnamed provider'
+    const label = name || text.unnamedProvider
 
     if (!name) {
-      errors.push('Every AI provider needs a name.')
+      errors.push(text.nameRequired)
     } else {
       const key = name.toLowerCase()
-      if (seenNames.has(key)) errors.push(`Duplicate provider name: "${name}".`)
+      if (seenNames.has(key)) errors.push(text.duplicateName(name))
       seenNames.add(key)
     }
 
-    if (p.kind === 'api' && !p.apiKey?.trim()) errors.push(`"${label}" is an API provider but has no API key.`)
-    if (p.kind === 'cli' && !p.command?.trim()) errors.push(`"${label}" is a CLI provider but has no command.`)
+    if (p.kind === 'api' && !p.apiKey?.trim()) errors.push(text.apiKeyMissing(label))
+    if (p.kind === 'cli' && !p.command?.trim()) errors.push(text.commandMissing(label))
   }
 
   return errors
-}
-
-const PROVIDER_KIND_LABELS: Record<ProviderKindId, string> = {
-  antigravity: 'Antigravity (agy)',
-  claude: 'Claude',
-  codex: 'Codex',
-  custom: 'Custom',
 }
 
 /**
@@ -78,9 +74,13 @@ const PROVIDER_KIND_LABELS: Record<ProviderKindId, string> = {
  * an earlier generation the built-in list retired, would read as "Model: default" — and a save made for any
  * other reason would look like it kept a setting it could not even show.
  */
-function withSelectedModel(models: readonly ModelOption[], selected: string | undefined): ModelOption[] {
+function withSelectedModel(
+  models: readonly ModelOption[],
+  selected: string | undefined,
+  messages: Messages,
+): ModelOption[] {
   if (!selected || models.some((model) => model.value === selected)) return [...models]
-  return [...models, { value: selected, label: `${selected} (not in catalog)` }]
+  return [...models, { value: selected, label: messages.globalSettings.notInCatalog(selected) }]
 }
 
 /**
@@ -88,27 +88,44 @@ function withSelectedModel(models: readonly ModelOption[], selected: string | un
  * before that (Luna with `ultra`) would otherwise read "Effort: —" while the saved level is still sent —
  * and rejected by the CLI. Shown as what it is, it can be seen and changed.
  */
-function withSelectedEffort(efforts: readonly EffortOption[], selected: string | undefined): EffortOption[] {
+function withSelectedEffort(
+  efforts: readonly EffortOption[],
+  selected: string | undefined,
+  messages: Messages,
+): EffortOption[] {
   if (!selected || efforts.length === 0 || efforts.some((effort) => effort.value === selected)) return [...efforts]
-  return [...efforts, { value: selected as EffortOption['value'], label: `${selected} (not supported by this model)` }]
+  return [
+    ...efforts,
+    { value: selected as EffortOption['value'], label: messages.globalSettings.notSupportedByModel(selected) },
+  ]
 }
 
-/** One line per provider: where its list came from and when, and why the last refresh did not help. */
-function catalogStatus(kind: DiscoverableProviderKind, catalog: ModelCatalogView | undefined): string {
-  const label = PROVIDER_KIND_LABELS[kind]
+/**
+ * One line per provider: where its list came from and when, and why the last refresh did not help. The
+ * reason is core's own wording (`MODEL_CATALOG_FAILURE_TEXT`, which `mao providers models` prints too), so
+ * it is shown as it comes; the line around it is the catalog's.
+ */
+function catalogStatus(
+  kind: DiscoverableProviderKind,
+  catalog: ModelCatalogView | undefined,
+  messages: Messages,
+): string {
+  const text = messages.globalSettings.catalog
+  const label = messages.globalSettings.toolOptions[kind]
   const entry = catalog?.providers[kind]
   const attempt = catalog?.attempts[kind]
   const base = entry
-    ? `${label}: ${entry.models.length} model(s), refreshed ${new Date(entry.updatedAt).toLocaleString()}`
-    : `${label}: built-in list`
+    ? text.refreshedAt(label, entry.models.length, new Date(entry.updatedAt).toLocaleString(messages.dateLocales))
+    : text.builtIn(label)
   if (!attempt || attempt.outcome === 'updated') return base
   const reason = MODEL_CATALOG_FAILURE_TEXT[attempt.reason ?? 'unexpected-error']
-  return attempt.outcome === 'failed' ? `${base} — last refresh failed: ${reason}` : `${base} — ${reason}`
+  return attempt.outcome === 'failed' ? text.lastRefreshFailed(base, reason) : text.withReason(base, reason)
 }
 
 // ─── Preset row ────────────────────────────────────────────────────────────────
 
 interface PresetRowProps {
+  messages: Messages
   preset: ModelEffortPreset
   /** The kind's options with the refreshed catalog merged in; absent for a provider with no kind. */
   kindOptions?: ProviderOptions
@@ -118,10 +135,14 @@ interface PresetRowProps {
   onRemove: () => void
 }
 
-function PresetRow({ preset, kindOptions, isSelected, onSelect, onChange, onRemove }: PresetRowProps) {
+function PresetRow({ messages, preset, kindOptions, isSelected, onSelect, onChange, onRemove }: PresetRowProps) {
   const catalogModels = kindOptions?.models ?? []
-  const modelOpts = catalogModels.length > 0 ? withSelectedModel(catalogModels, preset.model) : []
-  const effortOpts = withSelectedEffort(kindOptions ? effortOptionsForModel(kindOptions, preset.model) : [], preset.effort)
+  const modelOpts = catalogModels.length > 0 ? withSelectedModel(catalogModels, preset.model, messages) : []
+  const effortOpts = withSelectedEffort(
+    kindOptions ? effortOptionsForModel(kindOptions, preset.model) : [],
+    preset.effort,
+    messages,
+  )
 
   const selectedModelOpt = modelOpts.find((m) => m.value === preset.model)
   const noEffort = selectedModelOpt?.noEffort ?? false
@@ -133,7 +154,7 @@ function PresetRow({ preset, kindOptions, isSelected, onSelect, onChange, onRemo
         type="radio"
         checked={isSelected}
         onChange={onSelect}
-        title="Set as active preset"
+        title={messages.globalSettings.setActivePreset}
         className="cursor-pointer"
       />
 
@@ -144,7 +165,7 @@ function PresetRow({ preset, kindOptions, isSelected, onSelect, onChange, onRemo
           value={preset.model}
           onChange={(e) => onChange({ model: e.target.value, effort: undefined })}
         >
-          <option value="">— select model —</option>
+          <option value="">{messages.globalSettings.selectModel}</option>
           {modelOpts.map((m) => (
             <option key={m.value} value={m.value}>
               {m.label}
@@ -154,7 +175,7 @@ function PresetRow({ preset, kindOptions, isSelected, onSelect, onChange, onRemo
       ) : (
         <input
           className="input flex-1 min-w-[180px]"
-          placeholder="Model ID (e.g. gpt-4o)"
+          placeholder={messages.globalSettings.modelIdPlaceholder}
           value={preset.model}
           onChange={(e) => onChange({ model: e.target.value })}
         />
@@ -169,7 +190,7 @@ function PresetRow({ preset, kindOptions, isSelected, onSelect, onChange, onRemo
             onChange({ effort: (e.target.value || undefined) as ModelEffortPreset['effort'] })
           }
         >
-          <option value="">Effort: —</option>
+          <option value="">{messages.globalSettings.effortUnset}</option>
           {effortOpts.map((ef) => (
             <option key={ef.value} value={ef.value}>
               {ef.label}
@@ -178,11 +199,13 @@ function PresetRow({ preset, kindOptions, isSelected, onSelect, onChange, onRemo
         </select>
       )}
       {noEffort && (
-        <span className="text-muted text-xs w-[140px] flex-none pl-1">No effort</span>
+        <span className="text-muted text-xs w-[140px] flex-none pl-1">
+          {messages.globalSettings.noEffort}
+        </span>
       )}
 
       <button onClick={onRemove} className="btn btn-ghost shrink-0 text-xs">
-        Remove
+        {messages.globalSettings.remove}
       </button>
     </div>
   )
@@ -191,6 +214,7 @@ function PresetRow({ preset, kindOptions, isSelected, onSelect, onChange, onRemo
 // ─── Provider card ─────────────────────────────────────────────────────────────
 
 interface ProviderCardProps {
+  messages: Messages
   provider: AiProviderConfig
   /** Every kind's options, refreshed catalog merged in (`providerOptionsWithCatalog`). */
   options: Record<ProviderKindId, ProviderOptions>
@@ -198,7 +222,7 @@ interface ProviderCardProps {
   onRemove: () => void
 }
 
-function ProviderCard({ provider: p, options, onUpdate, onRemove }: ProviderCardProps) {
+function ProviderCard({ messages, provider: p, options, onUpdate, onRemove }: ProviderCardProps) {
   const [presetsExpanded, setPresetsExpanded] = useState(false)
 
   function updatePreset(presetId: string, patch: Partial<ModelEffortPreset>) {
@@ -257,7 +281,7 @@ function ProviderCard({ provider: p, options, onUpdate, onRemove }: ProviderCard
       <div className="flex flex-wrap items-center gap-2">
         <input
           className="input min-w-[140px] flex-1"
-          placeholder="Name"
+          placeholder={messages.globalSettings.providerNamePlaceholder}
           value={p.name}
           onChange={(e) => onUpdate({ name: e.target.value })}
         />
@@ -266,8 +290,8 @@ function ProviderCard({ provider: p, options, onUpdate, onRemove }: ProviderCard
           value={p.kind}
           onChange={(e) => onUpdate({ kind: e.target.value as 'api' | 'cli' })}
         >
-          <option value="api">API (BYOK)</option>
-          <option value="cli">CLI</option>
+          <option value="api">{messages.globalSettings.kindOptions.api}</option>
+          <option value="cli">{messages.globalSettings.kindOptions.cli}</option>
         </select>
 
         {p.kind === 'api' ? (
@@ -279,12 +303,12 @@ function ProviderCard({ provider: p, options, onUpdate, onRemove }: ProviderCard
                 onUpdate({ apiFormat: e.target.value as 'anthropic' | 'openai' })
               }
             >
-              <option value="anthropic">Anthropic</option>
-              <option value="openai">OpenAI-compatible</option>
+              <option value="anthropic">{messages.globalSettings.apiFormatOptions.anthropic}</option>
+              <option value="openai">{messages.globalSettings.apiFormatOptions.openai}</option>
             </select>
             <input
               className="input min-w-[140px] flex-1"
-              placeholder="API key"
+              placeholder={messages.globalSettings.apiKeyPlaceholder}
               type="password"
               value={p.apiKey ?? ''}
               onChange={(e) => onUpdate({ apiKey: e.target.value })}
@@ -294,7 +318,7 @@ function ProviderCard({ provider: p, options, onUpdate, onRemove }: ProviderCard
           <>
             <input
               className="input min-w-[180px] flex-1"
-              placeholder="Command (e.g. claude)"
+              placeholder={messages.globalSettings.commandPlaceholder}
               value={p.command ?? ''}
               onChange={(e) => onUpdate({ command: e.target.value })}
             />
@@ -305,9 +329,9 @@ function ProviderCard({ provider: p, options, onUpdate, onRemove }: ProviderCard
                 onUpdate({ providerKindId: e.target.value as ProviderKindId, presets: [], selectedPresetId: undefined })
               }
             >
-              {(Object.keys(PROVIDER_KIND_LABELS) as ProviderKindId[]).map((k) => (
+              {(Object.keys(messages.globalSettings.toolOptions) as ProviderKindId[]).map((k) => (
                 <option key={k} value={k}>
-                  {PROVIDER_KIND_LABELS[k]}
+                  {messages.globalSettings.toolOptions[k]}
                 </option>
               ))}
             </select>
@@ -321,8 +345,8 @@ function ProviderCard({ provider: p, options, onUpdate, onRemove }: ProviderCard
             value={p.model ?? ''}
             onChange={(e) => onUpdate({ model: e.target.value })}
           >
-            <option value="">Model: default</option>
-            {withSelectedModel(kindOpts.models, p.model).map((m) => (
+            <option value="">{messages.globalSettings.modelDefault}</option>
+            {withSelectedModel(kindOpts.models, p.model, messages).map((m) => (
               <option key={m.value} value={m.value}>
                 {m.label}
               </option>
@@ -331,7 +355,7 @@ function ProviderCard({ provider: p, options, onUpdate, onRemove }: ProviderCard
         ) : (
           <input
             className="input w-[140px] flex-none"
-            placeholder="Model (optional)"
+            placeholder={messages.globalSettings.modelPlaceholder}
             value={p.model ?? ''}
             onChange={(e) => onUpdate({ model: e.target.value })}
           />
@@ -344,22 +368,22 @@ function ProviderCard({ provider: p, options, onUpdate, onRemove }: ProviderCard
             onUpdate({ effort: (e.target.value || undefined) as AiProviderConfig['effort'] })
           }
         >
-          <option value="">Effort: —</option>
-          <option value="low">Low</option>
-          <option value="medium">Medium</option>
-          <option value="high">High</option>
-          <option value="xhigh">X-High</option>
-          <option value="max">Max</option>
+          <option value="">{messages.globalSettings.effortUnset}</option>
+          <option value="low">{messages.globalSettings.effortOptions.low}</option>
+          <option value="medium">{messages.globalSettings.effortOptions.medium}</option>
+          <option value="high">{messages.globalSettings.effortOptions.high}</option>
+          <option value="xhigh">{messages.globalSettings.effortOptions.xhigh}</option>
+          <option value="max">{messages.globalSettings.effortOptions.max}</option>
         </select>
 
         <button onClick={onRemove} className="btn btn-ghost shrink-0">
-          Remove
+          {messages.globalSettings.remove}
         </button>
       </div>
 
       {/* Stage restrictions — leave all unchecked to allow any stage (unrestricted). */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-        <span className="text-muted">Allowed stages:</span>
+        <span className="text-muted">{messages.globalSettings.allowedStages}</span>
         {ALL_STAGES.map((stage) => {
           const isRestricted = !!(p.allowedStages && p.allowedStages.length > 0)
           return (
@@ -376,14 +400,14 @@ function ProviderCard({ provider: p, options, onUpdate, onRemove }: ProviderCard
                   onUpdate({ allowedStages: next.length > 0 ? next : undefined })
                 }}
               />
-              {STAGE_LABELS[stage]}
+              {messages.common.stages[stage]}
             </label>
           )
         })}
         <span className="text-muted italic">
           {!p.allowedStages || p.allowedStages.length === 0
-            ? '(all stages — unrestricted)'
-            : `restricted to: ${p.allowedStages.map((s) => STAGE_LABELS[s]).join(', ')}`}
+            ? messages.globalSettings.allStagesUnrestricted
+            : messages.globalSettings.restrictedTo(p.allowedStages.map((s) => messages.common.stages[s]))}
         </span>
       </div>
 
@@ -396,22 +420,23 @@ function ProviderCard({ provider: p, options, onUpdate, onRemove }: ProviderCard
             onClick={() => setPresetsExpanded((v) => !v)}
           >
             <span style={{ display: 'inline-block', transform: presetsExpanded ? 'rotate(90deg)' : 'none', transition: 'transform 0.15s' }}>▶</span>
-            Model / Effort presets
+            {messages.globalSettings.presets}
             {presetCount > 0 && <span className="badge-count">{presetCount}</span>}
           </button>
           <button onClick={addPreset} className="btn btn-secondary text-xs">
-            + Add preset
+            {messages.globalSettings.addPreset}
           </button>
         </div>
 
         {presetsExpanded && (
           <div className="flex flex-col gap-2 pl-2">
             {(p.presets ?? []).length === 0 ? (
-              <p className="text-muted text-xs">No presets yet. Click "+ Add preset" to add one.</p>
+              <p className="text-muted text-xs">{messages.globalSettings.noPresets}</p>
             ) : (
               (p.presets ?? []).map((pr) => (
                 <PresetRow
                   key={pr.id}
+                  messages={messages}
                   preset={pr}
                   kindOptions={p.providerKindId ? options[p.providerKindId] : undefined}
                   isSelected={p.selectedPresetId === pr.id}
@@ -431,8 +456,11 @@ function ProviderCard({ provider: p, options, onUpdate, onRemove }: ProviderCard
 // ─── GlobalSettings ────────────────────────────────────────────────────────────
 
 export default function GlobalSettings({
+  messages,
   theme,
   onThemeChange,
+  language,
+  onLanguageChange,
   design = DEFAULT_DESIGN_ID,
   onDesignChange,
   appearanceError,
@@ -448,8 +476,13 @@ export default function GlobalSettings({
    * compares the way core compares stored values.
    */
   const [loadedProviders, setLoadedProviders] = useState<AiProviderConfig[] | undefined>(undefined)
-  const [savedMessage, setSavedMessage] = useState('')
-  const [saveError, setSaveError] = useState('')
+  /** What the last Save did, worded at render: only a save that happened is claimed as one. */
+  const [saveOutcome, setSaveOutcome] = useState<'saved' | 'nothing' | null>(null)
+  /**
+   * Why Save did not go through. MAO's own refusals (validation, the never-loaded list) are worded at
+   * render so a language switch re-words them; a refusal from main is its own text.
+   */
+  const [saveError, setSaveError] = useState<Wording>('')
   /**
    * A save is in flight. Both clicks of a double-click would otherwise carry the same base, and the second
    * would be refused as "another process changed the list" — by the first click's own write.
@@ -478,8 +511,9 @@ export default function GlobalSettings({
    */
   const [catalog, setCatalog] = useState<ModelCatalogView | undefined>(undefined)
   const [catalogRefreshing, setCatalogRefreshing] = useState(false)
-  const [catalogMessage, setCatalogMessage] = useState('')
-  const [catalogError, setCatalogError] = useState('')
+  /** Worded at render, like the save results, so a switch while one is showing re-words it. */
+  const [catalogMessage, setCatalogMessage] = useState<Wording>('')
+  const [catalogError, setCatalogError] = useState<Wording>('')
   const providerOptions = useMemo(() => providerOptionsWithCatalog(catalog), [catalog])
 
   useEffect(() => {
@@ -506,20 +540,22 @@ export default function GlobalSettings({
       const report = await electronApi().ai.refreshModelCatalog()
       setCatalog(report.catalog)
       const failed = report.results.some((result) => result.outcome === 'failed')
-      setCatalogMessage(
-        (failed ? 'Model lists refreshed with problems — see each provider above.' : 'Model lists refreshed.') +
+      const persisted = report.persisted
+      setCatalogMessage({
+        word: (m) =>
+          (failed ? m.globalSettings.catalog.refreshedWithProblems : m.globalSettings.catalog.refreshedOk) +
           // Nothing above can say this: the lines describe what was fetched, which did arrive.
-          (report.persisted ? '' : ' They could not be saved, so the rest of MAO keeps the previous lists.'),
-      )
+          (persisted ? '' : m.globalSettings.catalog.notPersisted),
+      })
     } catch {
       // Fixed wording: a rejection could quote a command line or an API response.
-      setCatalogError('Could not refresh the model lists. The cached and built-in lists stay in use.')
+      setCatalogError({ word: (m) => m.globalSettings.catalog.refreshFailed })
     } finally {
       setCatalogRefreshing(false)
     }
   }
 
-  function showSaveError(message: string, blindRefusal = false) {
+  function showSaveError(message: Wording, blindRefusal = false) {
     setSaveError(message)
     saveErrorIsBlindRefusal.current = blindRefusal
   }
@@ -574,9 +610,10 @@ export default function GlobalSettings({
     if (saving) return
     showSaveError('')
 
-    const errors = validateProviders(providers)
-    if (errors.length > 0) {
-      showSaveError(errors.join(' '))
+    if (validateProviders(providers, messages).length > 0) {
+      // Worded at render from the providers as they were when Save was clicked.
+      const attempted = providers
+      showSaveError({ word: (m) => validateProviders(attempted, m).join(' ') })
       return
     }
 
@@ -587,11 +624,7 @@ export default function GlobalSettings({
         ? providers.length > 0
         : JSON.stringify(providers) !== JSON.stringify(loadedProviders)
     if (providersChanged && loadedProviders === undefined) {
-      showSaveError(
-        'The stored AI provider list was never loaded, so saving these providers would replace it blind. ' +
-          'Nothing was saved. Retry loading providers, then save again.',
-        true,
-      )
+      showSaveError({ word: (m) => m.globalSettings.neverLoaded }, true)
       return
     }
 
@@ -606,8 +639,8 @@ export default function GlobalSettings({
       }
       if (githubToken) await electronApi().github.setToken(githubToken)
       // Only claim a save that happened.
-      setSavedMessage(providersChanged || githubToken ? 'Saved' : 'Nothing to save')
-      setTimeout(() => setSavedMessage(''), 1500)
+      setSaveOutcome(providersChanged || githubToken ? 'saved' : 'nothing')
+      setTimeout(() => setSaveOutcome(null), 1500)
     } catch (err) {
       showSaveError(err instanceof Error ? err.message : String(err))
     } finally {
@@ -617,12 +650,12 @@ export default function GlobalSettings({
 
   return (
     <div>
-      <h2>Global settings</h2>
-      <p className="text-muted mb-4 text-sm">Applies across every registered project.</p>
+      <h2>{messages.globalSettings.heading}</h2>
+      <p className="text-muted mb-4 text-sm">{messages.globalSettings.description}</p>
 
       <div className="mb-4">
-        <h3 className="!mb-2">Appearance</h3>
-        <div className="design-grid mb-4" role="group" aria-label="Design system">
+        <h3 className="!mb-2">{messages.globalSettings.appearance}</h3>
+        <div className="design-grid mb-4" role="group" aria-label={messages.globalSettings.designSystem}>
           {DESIGN_PRESETS.map((preset) => (
             <button
               type="button"
@@ -633,21 +666,24 @@ export default function GlobalSettings({
             >
               <div className="w-full flex items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                  {/* The preset's name is a name: shown as core spells it, in every language. */}
                   <span className="font-bold text-sm">{preset.name}</span>
-                  {preset.badge && <span className="tag tag-neutral">{preset.badge}</span>}
+                  {preset.badge && (
+                    <span className="tag tag-neutral">{messages.globalSettings.designPresets[preset.id].badge}</span>
+                  )}
                 </div>
-                {design === preset.id && <span className="tag tag-success">Active</span>}
+                {design === preset.id && <span className="tag tag-success">{messages.globalSettings.active}</span>}
               </div>
-              <span className="text-muted text-xs">{preset.summary}</span>
+              <span className="text-muted text-xs">{messages.globalSettings.designPresets[preset.id].summary}</span>
               <div className="w-full flex flex-col gap-1 mt-1" aria-hidden="true">
-                <div className="design-swatch-bar" title={`${preset.name} light palette`}>
+                <div className="design-swatch-bar" title={messages.globalSettings.lightPalette(preset.name)}>
                   <span className="flex-1" style={{ background: preset.swatches.light.bg }} />
                   <span className="flex-1" style={{ background: preset.swatches.light.surface }} />
                   <span className="flex-1" style={{ background: preset.swatches.light.text }} />
                   <span className="flex-1" style={{ background: preset.swatches.light.accent }} />
                   <span className="flex-1" style={{ background: preset.swatches.light.highlight }} />
                 </div>
-                <div className="design-swatch-bar" title={`${preset.name} dark palette`}>
+                <div className="design-swatch-bar" title={messages.globalSettings.darkPalette(preset.name)}>
                   <span className="flex-1" style={{ background: preset.swatches.dark.bg }} />
                   <span className="flex-1" style={{ background: preset.swatches.dark.surface }} />
                   <span className="flex-1" style={{ background: preset.swatches.dark.text }} />
@@ -659,19 +695,42 @@ export default function GlobalSettings({
           ))}
         </div>
         <div className="tabs">
-          {THEME_OPTIONS.map((opt) => (
+          {THEME_OPTIONS.map((option) => (
             <button
-              key={opt.value}
-              className={`tab ${theme === opt.value ? 'active' : ''}`}
-              onClick={() => onThemeChange(opt.value)}
+              key={option}
+              className={`tab ${theme === option ? 'active' : ''}`}
+              onClick={() => onThemeChange(option)}
             >
-              {opt.label}
+              {messages.globalSettings.themeOptions[option]}
             </button>
           ))}
         </div>
-        <p className="text-muted -mt-2 text-xs">
-          "System" follows your OS light/dark setting and updates automatically if it changes.
-        </p>
+        <p className="text-muted -mt-2 text-xs">{messages.globalSettings.themeSystemHint}</p>
+      </div>
+
+      <div className="mb-4">
+        <h3 className="!mb-2">{messages.language.label}</h3>
+        {/* A labelled group, because Appearance above has a "System" button too. */}
+        <div className="tabs" role="group" aria-label={messages.language.label}>
+          {LANGUAGE_PREFERENCES.map((preference) => (
+            <button
+              key={preference}
+              className={`tab ${language === preference ? 'active' : ''}`}
+              aria-pressed={language === preference}
+              // The name is in its own language, and says so, so a screen reader voices it correctly.
+              lang={preference === 'system' ? undefined : preference}
+              onClick={() => onLanguageChange(preference)}
+            >
+              {/* Named with what it resolves to, as in the sidebar menu — which also keeps it apart from
+                  Appearance's own "System" for anyone moving through the pane's buttons by name. */}
+              {preference === 'system'
+                ? messages.language.systemResolved(LANGUAGE_NAMES[uiLanguageFor('system')])
+                : LANGUAGE_NAMES[preference]}
+            </button>
+          ))}
+        </div>
+        <p className="text-muted -mt-2 text-xs">{messages.language.hint(LANGUAGE_NAMES[uiLanguageFor('system')])}</p>
+        {/* After both groups: it reports a refused theme, design or language save alike. */}
         {appearanceError && (
           <div className="mt-2 flex items-center gap-2" role="alert">
             <span className="text-xs text-danger">{appearanceError}</span>
@@ -681,7 +740,7 @@ export default function GlobalSettings({
                 className="btn btn-secondary text-xs"
                 onClick={onDismissAppearanceError}
               >
-                Dismiss
+                {messages.globalSettings.dismiss}
               </button>
             )}
           </div>
@@ -689,10 +748,10 @@ export default function GlobalSettings({
       </div>
 
       <div className="field mb-4 max-w-[420px]">
-        <label>GitHub token</label>
+        <label>{messages.globalSettings.githubToken}</label>
         <input
           className="input"
-          placeholder="ghp_..."
+          placeholder={messages.globalSettings.githubTokenPlaceholder}
           type="password"
           value={githubToken}
           onChange={(e) => setGithubToken(e.target.value)}
@@ -700,9 +759,9 @@ export default function GlobalSettings({
       </div>
 
       <div className="mb-2 flex items-center justify-between">
-        <h3 className="!m-0">AI Providers</h3>
+        <h3 className="!m-0">{messages.globalSettings.aiProviders}</h3>
         <button onClick={addProvider} className="btn btn-secondary">
-          + Add provider
+          {messages.globalSettings.addProvider}
         </button>
       </div>
 
@@ -710,6 +769,7 @@ export default function GlobalSettings({
         {providers.map((p) => (
           <ProviderCard
             key={p.id}
+            messages={messages}
             provider={p}
             options={providerOptions}
             onUpdate={(patch) => updateProvider(p.id, patch)}
@@ -718,42 +778,44 @@ export default function GlobalSettings({
         ))}
         {loadFailed ? (
           <div className="flex flex-col items-start gap-2">
-            <p className="text-xs text-danger">
-              The AI provider list could not be loaded, so providers cannot be saved from this pane until it
-              is. Fix the config file, then retry.
-            </p>
+            <p className="text-xs text-danger">{messages.globalSettings.loadFailed}</p>
             <button onClick={loadProviders} className="btn btn-secondary text-xs">
-              Retry loading providers
+              {messages.globalSettings.retryLoading}
             </button>
           </div>
         ) : (
-          providers.length === 0 && <p className="text-muted">No AI providers registered yet.</p>
+          providers.length === 0 && <p className="text-muted">{messages.globalSettings.noProviders}</p>
         )}
       </div>
 
       <div className="flex items-center gap-3">
         <button onClick={saveAll} className="btn btn-primary" disabled={saving}>
-          Save changes
+          {messages.globalSettings.saveChanges}
         </button>
-        {savedMessage && <span className="text-xs text-accent">{savedMessage}</span>}
+        {saveOutcome && (
+          <span className="text-xs text-accent">
+            {saveOutcome === 'saved' ? messages.globalSettings.saved : messages.globalSettings.nothingToSave}
+          </span>
+        )}
       </div>
-      {saveError && <p className="mt-2 text-xs text-danger">{saveError}</p>}
+      {saveError && <p className="mt-2 text-xs text-danger">{wordIn(saveError, messages)}</p>}
 
       <section className="mt-6" aria-labelledby="model-catalog-heading">
         <div className="mb-2 flex items-center justify-between">
-          <h3 id="model-catalog-heading" className="!m-0">Model catalog</h3>
+          <h3 id="model-catalog-heading" className="!m-0">
+            {messages.globalSettings.catalog.heading}
+          </h3>
           <button onClick={refreshCatalog} className="btn btn-secondary" disabled={catalogRefreshing}>
-            {catalogRefreshing ? 'Refreshing…' : 'Refresh model lists'}
+            {catalogRefreshing ? messages.globalSettings.catalog.refreshing : messages.globalSettings.catalog.refresh}
           </button>
         </div>
         <p className="text-muted mb-2 text-xs">
-          The model pickers above combine the built-in list with what each CLI last reported; refreshing lists
-          models without running or billing any.
+          {messages.globalSettings.catalog.intro}
           {/* Only once known: the main process refreshes on its own whether or not this read succeeded. */}
           {catalog &&
             (catalog.ttlMs === null
-              ? ' Automatic refresh is off, so the lists change only when refreshed here or from the CLI.'
-              : ` MAO also refreshes them every ${Math.round((catalog.ttlMs / 3_600_000) * 100) / 100} h.`)}
+              ? messages.globalSettings.catalog.autoRefreshOff
+              : messages.globalSettings.catalog.autoRefreshEvery(Math.round((catalog.ttlMs / 3_600_000) * 100) / 100))}
         </p>
         <ul className="flex flex-col gap-1 text-xs">
           {DISCOVERABLE_PROVIDER_KINDS.map((kind) => (
@@ -761,13 +823,16 @@ export default function GlobalSettings({
               {/* The models themselves, so a kind no provider uses yet is still visible — the GUI half of
                   `mao providers models`, from the same rows (`catalogModelRows`). */}
               <details>
-                <summary className="cursor-pointer">{catalogStatus(kind, catalog)}</summary>
-                <ul className="mt-1 flex flex-col gap-0.5 pl-4" aria-label={`${PROVIDER_KIND_LABELS[kind]} models`}>
+                <summary className="cursor-pointer">{catalogStatus(kind, catalog, messages)}</summary>
+                <ul
+                  className="mt-1 flex flex-col gap-0.5 pl-4"
+                  aria-label={messages.globalSettings.catalog.modelsOf(messages.globalSettings.toolOptions[kind])}
+                >
                   {catalogModelRows(kind, catalog).map((row) => (
                     <li key={row.id}>
                       <span className="font-mono">{row.id}</span>{' '}
                       <span className="text-muted">
-                        {row.efforts.length > 0 ? row.efforts.join(', ') : 'no effort flag'}
+                        {row.efforts.length > 0 ? row.efforts.join(', ') : messages.globalSettings.catalog.noEffortFlag}
                       </span>
                     </li>
                   ))}
@@ -778,11 +843,11 @@ export default function GlobalSettings({
         </ul>
         {/* Always mounted, so a screen reader announces each change, the busy state included. */}
         <p className="mt-2 text-xs text-accent" role="status">
-          {catalogRefreshing ? 'Refreshing model lists…' : catalogMessage}
+          {catalogRefreshing ? messages.globalSettings.catalog.refreshingLists : wordIn(catalogMessage, messages)}
         </p>
         {catalogError && (
           <p className="mt-2 text-xs text-danger" role="alert">
-            {catalogError}
+            {wordIn(catalogError, messages)}
           </p>
         )}
       </section>

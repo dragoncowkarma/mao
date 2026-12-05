@@ -8,6 +8,7 @@ import {
   createStoredReadGuard,
   describeStoredProblems,
   describeUnusableDesign,
+  describeUnusableLanguage,
   describeUnusableRepoList,
   describeUnusableProviderList,
   describeUnusableTaskQueue,
@@ -1793,6 +1794,7 @@ describe('FileStore across processes (issue #73)', () => {
     ['aiProviders', [claude]],
     ['theme', 'dark'],
     ['design', 'crimson'],
+    ['language', 'ko'],
     ['buildSha', 'abc123'],
   ]
 
@@ -2540,6 +2542,136 @@ describe('parseStoredSettings', () => {
     } catch (error) {
       expect((error as UnreadableStoreError).source).toBe('/tmp/mine.json')
     }
+  })
+})
+
+/**
+ * The GUI language preference: a scalar checked like `design`, so the same four guarantees — a missing key
+ * reads as the default, an unusable one reads as the default *and is reported until healed*, an invalid
+ * write is refused before it touches disk, and an unreadable file refuses even a valid one.
+ */
+describe('FileStore and createGuardedStore UI language setting', () => {
+  it('defaults to system when config.json has no language field', () => {
+    const warn = captureWarnings()
+    const { store } = storeHolding({ githubToken: 'ghp_x', design: 'crimson' })
+
+    expect(store.get('language')).toBe('system')
+    expect(store.inspect('language')).toMatchObject({ value: 'system', problem: undefined, readable: true })
+    expect(store.problems()).toEqual([])
+    expect(warn).not.toHaveBeenCalled()
+  })
+
+  it('reads every stored preference a picker can show as it is', () => {
+    for (const language of ['system', 'en', 'ko'] as const) {
+      const { store } = storeHolding({ language })
+      expect(store.get('language')).toBe(language)
+      expect(store.problems()).toEqual([])
+    }
+  })
+
+  it('follows system for anything else, and reports it without quoting it until a write heals it', () => {
+    const invalids = ['fr', 'EN', 'ko-KR', 'ghp_SECRET_LANGUAGE', '', 42, true, null, {}, ['ko']]
+    for (const invalid of invalids) {
+      const warn = captureWarnings()
+      const { store, filePath } = storeHolding({ language: invalid })
+
+      expect(store.get('language'), String(invalid)).toBe('system')
+      expect(warn).toHaveBeenCalledTimes(1)
+      const warned = warn.mock.calls[0]![0] as string
+      expect(warned, String(invalid)).toContain('"language"')
+      expect(warned, String(invalid)).toContain(filePath)
+      expect(warned, String(invalid)).not.toContain('ghp_SECRET')
+      if (typeof invalid === 'string' && invalid.length > 2) expect(warned, invalid).not.toContain(invalid)
+
+      const problems = store.problems()
+      expect(problems, String(invalid)).toHaveLength(1)
+      expect(problems[0], String(invalid)).toMatchObject({
+        field: 'language',
+        defect: 'value',
+        nothingUsable: true,
+        source: filePath,
+      })
+      expect(store.inspect('language'), String(invalid)).toMatchObject({
+        value: 'system',
+        defect: 'value',
+        readable: true,
+        problem: problems[0]!.message,
+      })
+
+      // What `mao config set-language` prints after healing it.
+      expect(describeHealedStoredValue(problems[0]!)).toBe(
+        `Replaced the unusable "language" value in ${filePath}.`,
+      )
+      store.set('language', 'ko')
+      expect(store.problems(), String(invalid)).toEqual([])
+      expect(store.get('language'), String(invalid)).toBe('ko')
+      warn.mockRestore()
+    }
+
+    expect(describeUnusableLanguage('ghp_SECRET_LANGUAGE', '/tmp/config.json')).not.toContain('ghp_SECRET')
+    expect(describeUnusableLanguage('ko', '/tmp/config.json')).toBeNull()
+  })
+
+  it('refuses an invalid language write via set and setIfUnchanged before touching disk', () => {
+    const { store, filePath } = storeHolding({ language: 'ko', githubToken: 'ghp_keep' })
+    const beforeBytes = fs.readFileSync(filePath, 'utf-8')
+    const observed = store.inspect('language')
+
+    expect(store.validateWrite('language', 'fr' as never)).toContain(
+      'expected one of system, en, ko, received a string. Nothing was written.',
+    )
+    expect(() => store.set('language', 'fr' as never)).toThrow(
+      /Refusing to write "language".*expected one of system, en, ko, received a string\. Nothing was written/,
+    )
+    expect(store.setIfUnchanged('language', observed.witness, null as never)).toBe('invalid')
+
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(beforeBytes)
+    expect(store.get('language')).toBe('ko')
+  })
+
+  it('refuses to write a language to an unreadable config.json so credentials survive (issue #67)', () => {
+    captureWarnings()
+    const corrupt = '{\n  "githubToken": "ghp_SENTINEL",\n}\n'
+    const filePath = rawConfigFile(corrupt)
+    const store = new FileStore(filePath)
+
+    let refused: unknown
+    try {
+      store.set('language', 'ko')
+    } catch (error) {
+      refused = error
+    }
+
+    expect(operatorSafeStoreMessage(refused)).toBe(
+      describeRefusedStoredWrite('language', filePath, 'unparseable'),
+    )
+    expect(String((refused as Error).message)).not.toContain('ghp_SENTINEL')
+    expect(fs.readFileSync(filePath, 'utf-8')).toBe(corrupt)
+  })
+
+  it('reads an absent key from an electron-store-style backend as system, and reports an invalid one', () => {
+    const { backend: emptyBackend } = fakeBackend()
+    const cleanWarnings: string[] = []
+    const cleanStore = createGuardedStore(emptyBackend, '/data/config.json', (message) =>
+      cleanWarnings.push(message),
+    )
+    expect(cleanStore.get('language')).toBe('system')
+    expect(cleanStore.problems()).toEqual([])
+    expect(cleanWarnings).toEqual([])
+
+    const { backend } = fakeBackend({ language: 'klingon' })
+    const warnings: string[] = []
+    const store = createGuardedStore(backend, '/data/config.json', (message) => warnings.push(message))
+    expect(store.get('language')).toBe('system')
+    expect(store.problems()).toEqual([
+      expect.objectContaining({
+        field: 'language',
+        defect: 'value',
+        nothingUsable: true,
+        source: '/data/config.json',
+      }),
+    ])
+    expect(warnings).toHaveLength(1)
   })
 })
 

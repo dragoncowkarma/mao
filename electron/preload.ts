@@ -14,6 +14,7 @@ import type {
 } from '../core/workflow-engine.ts'
 import type { AutoTriggerStatus } from '../core/auto-trigger.ts'
 import type { DesignId, StoredValueProblem, ThemePreference } from '../core/store.ts'
+import type { LanguagePreference } from '../core/ui-language.ts'
 import type { SelfUpdateCheck } from '../core/self-update.ts'
 
 export interface AppUpdateCheck extends SelfUpdateCheck {
@@ -114,5 +115,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     setTheme: (theme: ThemePreference): Promise<void> => ipcRenderer.invoke('ui:setTheme', theme),
     getDesign: (): Promise<DesignId> => ipcRenderer.invoke('ui:getDesign'),
     setDesign: (design: DesignId): Promise<void> => ipcRenderer.invoke('ui:setDesign', design),
+    getLanguage: (): Promise<LanguagePreference> => ipcRenderer.invoke('ui:getLanguage'),
+    setLanguage: (language: LanguagePreference): Promise<void> => ipcRenderer.invoke('ui:setLanguage', language),
   },
 } satisfies Window['electronAPI'])

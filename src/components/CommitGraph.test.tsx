@@ -7,6 +7,7 @@ import CommitGraph from './CommitGraph'
 import { createElectronApiStub } from '../test/electron-api-stub'
 import type { CommitGraphData, GraphCommit } from '../../core/commit-graph'
 import type { RepoRef } from '../../core/workflow-engine'
+import { MESSAGES, type Messages } from '../i18n'
 
 const repo: RepoRef = { owner: 'acme', repo: 'widgets' }
 
@@ -50,7 +51,7 @@ describe('CommitGraph', () => {
   it('lists commits newest first with their branch labels, short SHA and a link to GitHub', async () => {
     const stub = createElectronApiStub()
     stub.fetchCommitGraph.mockResolvedValue(graph)
-    render(<CommitGraph repo={repo} />)
+    render(<CommitGraph messages={MESSAGES.en} repo={repo} />)
 
     const list = await screen.findByRole('list', { name: 'Commit graph for acme/widgets' })
     const rows = within(list).getAllByRole('listitem')
@@ -80,7 +81,7 @@ describe('CommitGraph', () => {
         { ...commit('late0000', ['early000'], 'Evening merge', 0), date: '2026-03-04T17:45:00' },
       ],
     })
-    render(<CommitGraph repo={repo} />)
+    render(<CommitGraph messages={MESSAGES.en} repo={repo} />)
 
     const list = await screen.findByRole('list', { name: 'Commit graph for acme/widgets' })
     const [late, early] = within(list).getAllByRole('listitem')
@@ -91,14 +92,14 @@ describe('CommitGraph', () => {
   it('shows the error when the graph cannot be loaded', async () => {
     const stub = createElectronApiStub()
     stub.fetchCommitGraph.mockRejectedValue(new Error('GitHub token is not set'))
-    render(<CommitGraph repo={repo} />)
+    render(<CommitGraph messages={MESSAGES.en} repo={repo} />)
     expect(await screen.findByText('GitHub token is not set')).toBeInTheDocument()
   })
 
   it('says how many branches it left out instead of passing the window off as the whole history', async () => {
     const stub = createElectronApiStub()
     stub.fetchCommitGraph.mockResolvedValue({ ...graph, omittedBranches: 5, branchListComplete: false })
-    render(<CommitGraph repo={repo} />)
+    render(<CommitGraph messages={MESSAGES.en} repo={repo} />)
     expect(await screen.findByText(/at least 5 more not drawn/)).toBeInTheDocument()
   })
 
@@ -110,7 +111,7 @@ describe('CommitGraph', () => {
       branches: [{ name: 'main', sha: 'merge000' }],
       commits: [commit('base0000', [], 'Initial commit', 1), commit('merge000', ['base0000', 'outside0'], 'Merge pull request #9', 3)],
     })
-    render(<CommitGraph repo={repo} />)
+    render(<CommitGraph messages={MESSAGES.en} repo={repo} />)
     const row = (await screen.findByText('Merge pull request #9')).closest('li')!
     const paths = [...row.querySelectorAll('svg path')]
     const dashed = paths.filter((path) => path.getAttribute('stroke-dasharray'))
@@ -124,7 +125,7 @@ describe('CommitGraph', () => {
   it('does not claim dashed lines when branches were left out but every root was loaded', async () => {
     const stub = createElectronApiStub()
     stub.fetchCommitGraph.mockResolvedValue({ ...graph, omittedBranches: 3 })
-    render(<CommitGraph repo={repo} />)
+    render(<CommitGraph messages={MESSAGES.en} repo={repo} />)
     expect(await screen.findByText(/3 more not drawn/)).toBeInTheDocument()
     expect(screen.queryByText(/Dashed lines/)).toBeNull()
   })
@@ -133,7 +134,7 @@ describe('CommitGraph', () => {
     const stub = createElectronApiStub()
     stub.fetchCommitGraph.mockResolvedValueOnce({ ...graph, commits: graph.commits.slice(0, 1) })
     const user = userEvent.setup()
-    render(<CommitGraph repo={repo} />)
+    render(<CommitGraph messages={MESSAGES.en} repo={repo} />)
     await screen.findByText('Initial commit')
     expect(screen.queryByText('Fix the widget')).toBeNull()
 
@@ -149,8 +150,8 @@ describe('CommitGraph', () => {
     const other: CommitGraphData = { ...graph, commits: [commit('other000', [], 'Other repo commit', 9)], branches: [] }
     stub.fetchCommitGraph.mockResolvedValueOnce(other)
 
-    const { rerender } = render(<CommitGraph repo={repo} />)
-    rerender(<CommitGraph repo={{ owner: 'acme', repo: 'gadgets' }} />)
+    const { rerender } = render(<CommitGraph messages={MESSAGES.en} repo={repo} />)
+    rerender(<CommitGraph messages={MESSAGES.en} repo={{ owner: 'acme', repo: 'gadgets' }} />)
     await screen.findByText('Other repo commit')
 
     slow.resolve(graph)
@@ -159,6 +160,48 @@ describe('CommitGraph', () => {
     await new Promise((r) => setTimeout(r, 0))
     expect(screen.queryByText('Merge pull request #8')).toBeNull()
     expect(screen.getByText('Other repo commit')).toBeInTheDocument()
+  })
+})
+
+describe('CommitGraph in another language', () => {
+  it('words the counts, the cut-off notes and the list in the UI language', async () => {
+    const stub = createElectronApiStub()
+    stub.fetchCommitGraph.mockResolvedValue({
+      ...graph,
+      branches: [{ name: 'main', sha: 'merge000' }],
+      commits: [commit('base0000', [], 'Initial commit', 1), commit('merge000', ['base0000', 'outside0'], 'Merge pull request #9', 3)],
+      omittedBranches: 4,
+      branchListComplete: false,
+    })
+    render(<CommitGraph messages={MESSAGES.ko} repo={repo} />)
+
+    const text = MESSAGES.ko.commitGraph
+    expect(await screen.findByRole('list', { name: text.listLabel('acme/widgets') })).toBeInTheDocument()
+    expect(screen.getByText(text.counts(2, 1))).toBeInTheDocument()
+    expect(screen.getByText(text.omittedBranches(1, 4, false))).toBeInTheDocument()
+    expect(screen.getByText(text.truncated)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: text.refresh })).toBeInTheDocument()
+    // Commit messages, branch names and authors are GitHub's, and stay as written.
+    expect(screen.getByText('Merge pull request #9')).toBeInTheDocument()
+  })
+
+  it('stamps commit times in the UI language, with the OS region first, and follows a switch', async () => {
+    // Node's ICU, which jsdom uses, writes these exactly; a bare formatter would ignore the language.
+    const stub = createElectronApiStub()
+    stub.fetchCommitGraph.mockResolvedValue({
+      ...graph,
+      branches: [{ name: 'main', sha: 'late0000' }],
+      commits: [{ ...commit('late0000', [], 'Evening merge', 0), date: '2026-03-04T17:45:00' }],
+    })
+    const british: Messages = { ...MESSAGES.en, dateLocales: ['en-GB', 'en'] }
+    const { rerender } = render(<CommitGraph messages={british} repo={repo} />)
+
+    const row = (await screen.findByText('Evening merge')).closest('li')!
+    expect(row.textContent).toContain('04/03/2026, 17:45')
+
+    rerender(<CommitGraph messages={MESSAGES.ko} repo={repo} />)
+    expect(row.textContent).toContain('2026. 03. 04. 17:45')
+    expect(row.textContent).not.toContain('04/03/2026')
   })
 })
 

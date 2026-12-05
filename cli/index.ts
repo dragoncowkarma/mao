@@ -18,7 +18,7 @@ import { runSwarm, SwarmRepositoryPathError } from '../core/swarm-runner.ts'
 import { describeUnverifiedGrants } from '../core/repo-capabilities.ts'
 import { sameRepoRef } from '../core/repo-registry.ts'
 import { importProvidersFromFile } from '../core/provider-import.ts'
-import type { AiEffort } from '../core/ai/types.ts'
+import { AI_EFFORTS, type AiEffort } from '../core/ai/types.ts'
 import {
   createModelCatalogMaintainer,
   describeModelCatalog,
@@ -58,6 +58,9 @@ function printJson(value: unknown) {
  * provider id, unknown effort, or a pick maker-checker forbids all reject the command outright), so
  * this only has to shape them.
  */
+/** `--effort` help text, derived from `AI_EFFORTS` so it cannot drift from what the engine accepts. */
+const EFFORT_CHOICES = AI_EFFORTS.map((effort) => `"${effort}"`).join(', ')
+
 function buildRunOverride(opts: { provider?: string; model?: string; effort?: string }): RunOverride | undefined {
   if (opts.provider === undefined && opts.model === undefined && opts.effort === undefined) return undefined
   return { providerId: opts.provider, model: opts.model, effort: opts.effort as AiEffort | undefined }
@@ -397,7 +400,11 @@ workflow
       'the provider that handled the one before it',
   )
   .option('--model <model>', 'model override applied to whichever provider is selected for each stage')
-  .option('--effort <effort>', 'reasoning-effort override (low|medium|high) applied to each selected provider')
+  .option(
+    '--effort <effort>',
+    `reasoning-effort override applied to each selected provider; one of ${EFFORT_CHOICES} ` +
+      '(an unknown value rejects the command)',
+  )
   .option('--worker <id>', 'provider id for the issue+pr stages — takes priority over --provider for those stages')
   .option('--reviewer <id>', 'provider id for the review stage — takes priority over --provider for that stage')
   .option('--maintainer <id>', 'provider id for the merge stage — takes priority over --provider for that stage')
@@ -423,6 +430,7 @@ workflow
         ? {
             providerId: opts.provider,
             model: opts.model,
+            // Shaped only: WorkflowEngine.enqueue() rejects an effort outside AI_EFFORTS before queuing.
             effort: opts.effort as AiEffort | undefined,
             roles: hasRoles ? { worker: opts.worker, reviewer: opts.reviewer, maintainer: opts.maintainer } : undefined,
           }
@@ -473,7 +481,7 @@ workflow
       'it cannot be the agent that ran the preceding stage',
   )
   .option('--model <model>', 'model override applied to this run only')
-  .option('--effort <effort>', 'reasoning-effort override applied to this run only')
+  .option('--effort <effort>', `reasoning-effort override applied to this run only; one of ${EFFORT_CHOICES}`)
   .action((taskId: string, opts: { provider?: string; model?: string; effort?: string }) => {
     const { workflowEngine } = loadApp()
     const task = workflowEngine.retry(taskId, buildRunOverride(opts))
@@ -489,7 +497,7 @@ workflow
       'it cannot be the agent that ran the preceding stage',
   )
   .option('--model <model>', 'model override applied to this run only')
-  .option('--effort <effort>', 'reasoning-effort override applied to this run only')
+  .option('--effort <effort>', `reasoning-effort override applied to this run only; one of ${EFFORT_CHOICES}`)
   .action((taskId: string, opts: { provider?: string; model?: string; effort?: string }) => {
     const { workflowEngine } = loadApp()
     const task = workflowEngine.advance(taskId, buildRunOverride(opts))

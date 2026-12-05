@@ -148,6 +148,23 @@ function normalizeRunOverride(runOverride?: RunOverride): RunOverride | undefine
   return { providerId, model, effort }
 }
 
+/**
+ * The one effort check every operator-supplied override passes: `enqueue()`/`enqueueFromIssue()`'s
+ * durable `ProviderOverride` and `retry()`/`advance()`'s one-shot `RunOverride` (via
+ * `armRunOverride()`). Throws *before* any task mutation, so an unknown level (a typo such as
+ * `mao workflow enqueue --effort turbo`) rejects the command instead of being persisted in
+ * `providerOverride.effort` and later `history[].effort`, flowing into a CLI provider's argv, and
+ * failing the store's `workflowTasks` read guard on a later boot. The message lists `AI_EFFORTS` so
+ * every shell reports the accepted values without keeping its own copy of the list.
+ *
+ * Provider ids are deliberately not checked here: an enqueued pin may name a provider registered
+ * later, and `resolveStageAgent()` reports an unknown one as the task's retryable error at run time.
+ */
+export function assertKnownEffort(effort: string | undefined): void {
+  if (effort === undefined || (AI_EFFORTS as readonly string[]).includes(effort)) return
+  throw new Error(`Unknown reasoning effort: ${effort} (expected one of: ${AI_EFFORTS.join(', ')})`)
+}
+
 function slugify(text: string): string {
   return text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '').slice(0, 40) || 'task'
 }
@@ -536,9 +553,7 @@ export class WorkflowEngine extends EventEmitter {
    */
   private armRunOverride(task: QueuedTask, runOverride?: RunOverride) {
     const normalized = normalizeRunOverride(runOverride)
-    if (normalized?.effort !== undefined && !(AI_EFFORTS as readonly string[]).includes(normalized.effort)) {
-      throw new Error(`Unknown reasoning effort: ${normalized.effort}`)
-    }
+    assertKnownEffort(normalized?.effort)
     // Dry-run the real selection so an impossible choice fails here rather than mid-stage. Only when
     // an override is actually present: an unmodified retry must stay retryable even with no provider
     // registered, which runStage() already reports as the task's error exactly as it does today.
@@ -639,8 +654,13 @@ export class WorkflowEngine extends EventEmitter {
     return task
   }
 
+  /**
+   * Queues a new task at the 'issue' stage. An unknown `providerOverride.effort` throws before the
+   * queue changes (see `assertKnownEffort()`).
+   */
   enqueue(title: string, repo: RepoRef, autoAdvance = true, providerOverride?: ProviderOverride): QueuedTask {
     this.assertQueueWritable()
+    assertKnownEffort(providerOverride?.effort)
     const task: QueuedTask = {
       id: randomUUID(),
       title,
@@ -672,6 +692,7 @@ export class WorkflowEngine extends EventEmitter {
     // The exact call review of PR #69 reproduced: auto-trigger ticks immediately after boot, and without
     // this the first poll's notify() would overwrite the unreadable queue AND start a real pipeline.
     this.assertQueueWritable()
+    assertKnownEffort(providerOverride?.effort)
     const task: QueuedTask = {
       id: randomUUID(),
       title,

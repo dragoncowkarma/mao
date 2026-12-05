@@ -335,7 +335,9 @@ describe('createMaoApp', () => {
         'Invalid override',
         { owner: 'acme', repo: 'widgets' },
         false,
-        { effort: 'not-an-effort' } as never,
+        // A shape only the store validator catches: an unknown effort is now refused earlier, by
+        // WorkflowEngine.enqueue() itself (#78), and would never reach this guard.
+        { model: 42 } as never,
       ),
     ).toThrow(/Refusing to write "workflowTasks".*1 invalid entry/s)
 

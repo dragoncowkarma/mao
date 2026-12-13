@@ -607,6 +607,27 @@ describe('WorkflowEngine', () => {
       expect(current.error).toMatch(/unknown provider/i)
     })
 
+    it.each([
+      ['enqueue', (engine: WorkflowEngine) =>
+        engine.enqueue('Typo effort', repo, true, { effort: 'turbo' as never })],
+      ['enqueueFromIssue', (engine: WorkflowEngine) =>
+        engine.enqueueFromIssue(7, 'https://example.test/7', 'Typo effort', repo, true, { effort: 'turbo' as never })],
+    ])('%s rejects an unknown effort before the queue, listeners or a provider see it (#78)', async (_name, enqueue) => {
+      const engine = new WorkflowEngine(makeFakeGithub())
+      engine.setProviders([makeProvider('agent-a'), makeProvider('agent-b')])
+      const changes = vi.fn()
+      engine.on('change', changes)
+
+      expect(() => enqueue(engine)).toThrow(
+        'Unknown reasoning effort: turbo (expected one of: low, medium, high, xhigh, max, ultracode, extra high, ultra)',
+      )
+      await new Promise((resolve) => setTimeout(resolve, 20))
+
+      expect(engine.getTasks()).toEqual([])
+      expect(changes).not.toHaveBeenCalled()
+      expect(ai.createAiProvider).not.toHaveBeenCalled()
+    })
+
     it('resolves model and effort from selected preset when default model is unset', async () => {
       const github = makeFakeGithub()
       const engine = new WorkflowEngine(github)
@@ -851,7 +872,7 @@ describe('WorkflowEngine', () => {
       const id = await pausedAtPr(engine, 'One-shot F')
 
       expect(() => engine.advance(id, { providerId: 'nobody' })).toThrow(/unknown provider/i)
-      expect(() => engine.advance(id, { effort: 'turbo' as never })).toThrow(/unknown reasoning effort/i)
+      expect(() => engine.advance(id, { effort: 'turbo' as never })).toThrow(/unknown reasoning effort: turbo \(expected one of: low, medium, /i)
       expect(() => engine.advance(id, { providerId: 'agent-b' })).toThrow(/not configured to handle the "pr" stage/i)
 
       const current = engine.getTasks().find((t) => t.id === id)!

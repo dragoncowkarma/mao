@@ -51,6 +51,9 @@ function printJson(value: unknown) {
   console.log(JSON.stringify(value, null, 2))
 }
 
+/** `--effort` help text, derived from `AI_EFFORTS` so it cannot drift from what the engine accepts. */
+const EFFORT_CHOICES = AI_EFFORTS.map((effort) => `"${effort}"`).join(', ')
+
 /**
  * Builds the one-shot override for `workflow retry` / `workflow advance` — the CLI equivalent of the
  * Tool/Model/Effort dropdowns on a board card. It applies to that single stage execution only and
@@ -58,9 +61,6 @@ function printJson(value: unknown) {
  * provider id, unknown effort, or a pick maker-checker forbids all reject the command outright), so
  * this only has to shape them.
  */
-/** `--effort` help text, derived from `AI_EFFORTS` so it cannot drift from what the engine accepts. */
-const EFFORT_CHOICES = AI_EFFORTS.map((effort) => `"${effort}"`).join(', ')
-
 function buildRunOverride(opts: { provider?: string; model?: string; effort?: string }): RunOverride | undefined {
   if (opts.provider === undefined && opts.model === undefined && opts.effort === undefined) return undefined
   return { providerId: opts.provider, model: opts.model, effort: opts.effort as AiEffort | undefined }
